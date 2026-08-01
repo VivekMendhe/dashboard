@@ -1,6 +1,6 @@
-import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ConnectionConfig, ConnectionTestResult, ConnectionType, DashboardConfig, DataRecord, SchemaColumn, SchemaInfo, SchemaTable } from '@dashboard-generator/core';
-import { browserDashboardRepository, connectionManager, CONNECTION_TYPES, dashboardTemplates, localSession, useBuilderStore, dashboardManager, autosaveController, brandingManager, dedupeRequest, globalCache, perfMonitor, ErrorBoundary, PanelSpinner, LazySharePanel, LazyCollaborationPanel, LazySecurityPanel, LazyBrandingPanel, LazyPluginPanel, LazyAIPanel, LazyDashboardManager, LazyResponsivePanel, LazyAdminPanel, PerfMonitorPanel, WorkspaceToolbar } from '@dashboard-generator/playground';
+import { browserDashboardRepository, connectionManager, CONNECTION_TYPES, dashboardTemplates, localSession, useBuilderStore, dashboardManager, autosaveController, brandingManager, dedupeRequest, globalCache, perfMonitor, ErrorBoundary, PanelSpinner, LazySharePanel, LazyCollaborationPanel, LazySecurityPanel, LazyBrandingPanel, LazyPluginPanel, LazyAIPanel, LazyDashboardManager, LazyResponsivePanel, LazyAdminPanel, PerfMonitorPanel, type ToolbarItem } from '@dashboard-generator/playground';
 import { DashboardBuilder } from './builder';
 
 type Panel = 'templates' | 'versions' | 'share' | 'data' | 'schedule' | 'collaborate' | 'security' | 'branding' | 'plugins' | 'ai' | 'responsive' | 'admin' | undefined;
@@ -425,7 +425,7 @@ const ConnectionSettings = memo(function ConnectionSettings({ conn, onUpdate, on
 /*  EnterpriseControls                                                 */
 /* ------------------------------------------------------------------ */
 
-const EnterpriseControls = memo(function EnterpriseControls() {
+const EnterpriseControls = memo(function EnterpriseControls({ renderBuilder }: { renderBuilder?: (items: ToolbarItem[], badges: Record<string, string>) => ReactNode }) {
   const [panel, setPanel] = useState<Panel>();
   const [notice, setNotice] = useState('');
   const [versions, setVersions] = useState<Awaited<ReturnType<typeof browserDashboardRepository.listVersions>>>([]);
@@ -484,7 +484,7 @@ const EnterpriseControls = memo(function EnterpriseControls() {
   }, [toggleAutosave]);
 
   return (<>
-    <WorkspaceToolbar items={toolbarItems} badges={toolbarBadges} />
+    {renderBuilder?.(toolbarItems, toolbarBadges)}
     {dashboardListOpen && <div className="pg-modal-backdrop" role="presentation" onMouseDown={closeDashboardList}><section className="pg-dashboard-list-modal" role="dialog" aria-modal="true" aria-label="Dashboard list" onMouseDown={(e) => e.stopPropagation()}>
       <ErrorBoundary name="DashboardManager">
         <Suspense fallback={<PanelSpinner label="Loading Dashboards..." />}>
@@ -523,10 +523,11 @@ export function PersistentDashboardBuilder({ initialDashboard }: { initialDashbo
   useEffect(() => { if (autosaveActive) autosaveController.start(() => saveCurrentDashboard()); return () => autosaveController.stop(); }, [autosaveActive, saveCurrentDashboard]);
   return dashboard ? (
     <ErrorBoundary name="DashboardBuilder" fallback={<div className="pg-empty">Dashboard failed to load. <button onClick={() => window.location.reload()}>Reload</button></div>}>
-      <Suspense fallback={<PanelSpinner label="Loading Dashboard..." />}>
-        <DashboardBuilder initialDashboard={dashboard} />
-      </Suspense>
-      <EnterpriseControls />
+      <EnterpriseControls renderBuilder={(items, badges) => (
+        <Suspense fallback={<PanelSpinner label="Loading Dashboard..." />}>
+          <DashboardBuilder initialDashboard={dashboard} toolsItems={items} toolsBadges={badges} />
+        </Suspense>
+      )} />
     </ErrorBoundary>
   ) : <div className="pg-empty">Loading dashboard…</div>;
 }

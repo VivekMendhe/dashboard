@@ -5,6 +5,7 @@ import { getWidget, listWidgets, type DashboardConfig, type DashboardWidget, typ
 import { loadData } from '@dashboard-generator/datasource';
 import { darkTheme, lightTheme } from '@dashboard-generator/theme';
 import { useBuilderStore, type MarqueeRect, computeSnapGuides, type SnapGuide, type DistanceLabel, getGroupMembers, QueryBuilder } from '@dashboard-generator/playground';
+import { ToolsMenu, type ToolbarItem } from '@dashboard-generator/playground';
 import '@dashboard-generator/widgets';
 import { ErrorBoundary } from '@dashboard-generator/playground';
 
@@ -1552,7 +1553,7 @@ function Inspector() {
 /*  Toolbar                                                            */
 /* ------------------------------------------------------------------ */
 
-function Toolbar() {
+function Toolbar({ toolsItems, toolsBadges }: { toolsItems?: ToolbarItem[]; toolsBadges?: Record<string, string> }) {
   const dashboard = useBuilderStore((s) => s.dashboard);
   const historyLen = useBuilderStore((s) => s.history.length);
   const futureLen = useBuilderStore((s) => s.future.length);
@@ -1586,6 +1587,7 @@ function Toolbar() {
       <button className={preview ? 'active' : ''} onClick={togglePreview}>{preview ? 'Edit' : 'Preview'}</button>
       <button onClick={exportJson}>Export JSON</button>
       <button onClick={() => useBuilderStore.setState({ jsonOpen: !jsonOpen })}>JSON</button>
+      {toolsItems && <ToolsMenu items={toolsItems} badges={toolsBadges} />}
       <span className="pg-spacer" />
       <button onClick={() => useBuilderStore.setState({ dark: !dark })} aria-label={dark ? 'Light mode' : 'Dark mode'}>{dark ? '☀' : '◐'}</button>
       <select value={viewport} onChange={(e) => useBuilderStore.setState({ viewport: e.target.value as typeof viewport })}>
@@ -1632,7 +1634,15 @@ function JsonPanel() {
 /*  DashboardBuilder – root export + keyboard shortcuts                 */
 /* ------------------------------------------------------------------ */
 
-export function DashboardBuilder({ initialDashboard }: { initialDashboard: DashboardConfig }) {
+export function DashboardBuilder({
+  initialDashboard,
+  toolsItems,
+  toolsBadges,
+}: {
+  initialDashboard: DashboardConfig;
+  toolsItems?: ToolbarItem[];
+  toolsBadges?: Record<string, string>;
+}) {
   useEffect(() => useBuilderStore.getState().setDashboard(initialDashboard, false), [initialDashboard]);
 
   useEffect(() => {
@@ -1794,7 +1804,7 @@ export function DashboardBuilder({ initialDashboard }: { initialDashboard: Dashb
   const { dark, preview, dashboard, selectedIds } = useBuilderStore();
   return (
     <div className={`pg-app ${dark ? 'dark' : ''} ${preview ? 'previewing' : ''}`}>
-      <Toolbar />
+      <Toolbar toolsItems={toolsItems} toolsBadges={toolsBadges} />
       <div className="pg-workspace">
         <Library />
         <Canvas />
