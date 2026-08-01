@@ -80,7 +80,37 @@ button,input,select,textarea{font:inherit}button:focus-visible,input:focus-visib
 .pg-distance-label{position:absolute;z-index:24;transform:translate(-50%,-50%);padding:2px 6px;border-radius:4px;font:700 9px/1.3 Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.02em;white-space:nowrap;pointer-events:none;animation:pg-fade .08s var(--pg-ease)}.pg-distance-vertical{background:rgba(244,63,94,.9);color:#fff;box-shadow:0 2px 8px rgba(244,63,94,.25)}.pg-distance-horizontal{background:rgba(244,63,94,.9);color:#fff;box-shadow:0 2px 8px rgba(244,63,94,.25)}
 .dark .pg-distance-vertical,.dark .pg-distance-horizontal{background:rgba(251,113,133,.9);box-shadow:0 2px 8px rgba(251,113,133,.3)}
 
+/* ================================================================== */
+/*  Studio Layout – fixed viewport, independent column scrolling         */
+/* ================================================================== */
+
+html,body,#root{height:100%;overflow:hidden;overscroll-behavior:none}
+
+.pg-app{height:100vh;max-height:100vh;min-height:0;overflow:hidden;grid-template-rows:64px minmax(0,1fr) 30px}
+
+/* Workspace fills remaining height; its single row is locked to that height */
+.pg-workspace{min-height:0;height:100%;max-height:100%;overflow:hidden;grid-template-rows:minmax(0,1fr)}
+.pg-workspace>*{min-height:0}
+
+/* Left: Library – header pinned, list scrolls */
+.pg-left{min-height:0;height:100%;max-height:100%;overflow:hidden}
+.pg-library-header{flex-shrink:0}
+.pg-library-list{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
+
+/* Center: Canvas – its own vertical scrollbar, no extra bottom whitespace */
+.pg-canvas-shell{min-height:0;height:100%;max-height:100%;overflow-y:auto;overflow-x:hidden;padding:32px 36px 20px;overscroll-behavior:contain}
+.pg-viewport{flex:none;transform-origin:top center}
+.pg-canvas-inner{min-height:0}
+
+/* Right: Properties – header + tabs pinned, content scrolls */
+.pg-right{min-height:0;height:100%;max-height:100%;overflow:hidden}
+.pg-inspector{height:100%;max-height:100%;min-height:0;overflow-y:auto;overflow-x:hidden}
+
+footer{flex:none}
+
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+
 @media(max-width:900px){.pg-toolbar{padding:0 12px}.pg-workspace{grid-template-columns:210px minmax(0,1fr)}.pg-canvas-shell{padding:24px}.pg-right{display:none}.pg-viewport{border-radius:10px}}@media(max-width:620px){.pg-app{grid-template-rows:56px 1fr 28px}.pg-toolbar{height:56px;gap:5px}.pg-toolbar strong{font-size:15px;margin-right:4px}.pg-canvas-shell{padding:12px}.pg-viewport{border-radius:8px}.pg-filterbar{overflow:auto;padding:11px}.pg-widget{border-radius:10px}}
 
 /* Enterprise workflows are rendered outside the legacy toolbar to preserve its public API. */

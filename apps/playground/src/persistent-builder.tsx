@@ -36,7 +36,7 @@ const DataSourceManager = memo(function DataSourceManager() {
 
   const grouped = useMemo(() => {
     const groups: Record<string, ConnectionConfig[]> = {};
-    filtered.forEach((c) => {
+    filtered.forEach((c: any) => {
       const cat = CONNECTION_TYPES[c.type]?.category ?? 'Other';
       (groups[cat] ??= []).push(c);
     });
@@ -84,7 +84,7 @@ const DataSourceManager = memo(function DataSourceManager() {
   }, [conn, previewQuery, previewData]);
 
   const handleFileImport = useCallback(async (connId: string, text: string) => {
-    const c = connections.find((x) => x.id === connId);
+    const c = connections.find((x: any) => x.id === connId);
     if (!c) return;
     if (c.type === 'csv') {
       const delimiter = c.delimiter ?? ',';
@@ -156,7 +156,7 @@ const DataSourceManager = memo(function DataSourceManager() {
           </div>
           <input className="pg-dsm-search" placeholder="Search connections…" value={search} onChange={(e) => setSearch(e.target.value)} />
           <div className="pg-dsm-list">
-            {connections.map((c) => (
+            {connections.map((c: any) => (
               <button key={c.id} className="pg-dsm-item" onClick={() => { setShowNewForm(false); setActiveConnection(c.id); }}>
                 <span className="pg-dsm-item-icon">{CONNECTION_TYPES[c.type]?.icon ?? '◇'}</span>
                 <span className="pg-dsm-item-info"><strong>{c.name}</strong><small>{c.type}</small></span>
@@ -172,7 +172,7 @@ const DataSourceManager = memo(function DataSourceManager() {
             <div className="pg-dsm-field">
               <label>Type</label>
               <select value={newConnType} onChange={(e) => setNewConnType(e.target.value as ConnectionType)}>
-                {Object.entries(CONNECTION_TYPES).map(([key, meta]) => (
+                {Object.entries(CONNECTION_TYPES).map(([key, meta]: any) => (
                   <option key={key} value={key}>{meta.icon} {meta.label}</option>
                 ))}
               </select>
@@ -202,7 +202,7 @@ const DataSourceManager = memo(function DataSourceManager() {
           ))}
         </div>
         <div className="pg-dsm-list">
-          {connections.map((c) => (
+          {connections.map((c: any) => (
             <button key={c.id} className={`pg-dsm-item ${c.id === activeConnectionId ? 'active' : ''}`} onClick={() => setActiveConnection(c.id)}>
               <span className="pg-dsm-item-icon">{CONNECTION_TYPES[c.type]?.icon ?? '◇'}</span>
               <span className="pg-dsm-item-info">
@@ -309,7 +309,7 @@ const SchemaExplorer = memo(function SchemaExplorer({ schema, onRefresh }: { sch
   return (
     <div className="pg-dsm-schema">
       <div className="pg-dsm-schema-header"><span>{schema.tables.length} table{schema.tables.length !== 1 ? 's' : ''}</span><small>Fetched {new Date(schema.fetchedAt).toLocaleTimeString()}</small></div>
-      {schema.tables.map((table) => (
+      {schema.tables.map((table: any) => (
         <div key={table.name} className="pg-dsm-schema-table">
           <button className="pg-dsm-schema-table-head" onClick={() => toggle(table.name)}>
             <span className="pg-dsm-schema-arrow">{expanded[table.name] ? '▾' : '▸'}</span>
@@ -319,7 +319,7 @@ const SchemaExplorer = memo(function SchemaExplorer({ schema, onRefresh }: { sch
           </button>
           {expanded[table.name] && (
             <div className="pg-dsm-schema-columns">
-              {table.columns.map((col) => (
+              {table.columns.map((col: any) => (
                 <div key={col.name} className="pg-dsm-schema-col">
                   <span className={`pg-dsm-schema-col-type ${col.primaryKey ? 'pk' : ''}`}>{col.primaryKey ? '🔑' : col.type}</span>
                   <span className="pg-dsm-schema-col-name">{col.name}</span>
@@ -495,11 +495,11 @@ const EnterpriseControls = memo(function EnterpriseControls({ renderBuilder }: {
     {panel && <div className="pg-modal-backdrop" role="presentation" onMouseDown={close}><section className="pg-enterprise-modal" role="dialog" aria-modal="true" aria-label={`${panel} dashboard settings`} onMouseDown={(event) => event.stopPropagation()}>
       <header><div><span className="pg-modal-kicker">Dashboard Studio</span><h2>{panelTitle}</h2></div><button aria-label="Close dialog" onClick={close}>Close</button></header>
       {notice && <p className="pg-modal-notice">{notice}</p>}
-      {panel === 'templates' && <div className="pg-template-grid">{dashboardTemplates.map((template) => <button className="pg-template-card" key={template.id} onClick={() => applyTemplate(template.config)}><span style={{ background: template.previewColor }} /><strong>{template.name}</strong><small>{template.description}</small><em>{template.category}</em></button>)}</div>}
-      {panel === 'versions' && <div className="pg-modal-stack"><p>Save named milestones locally today; replace the repository adapter with your authenticated API for team history.</p><button className="pg-primary-action" onClick={saveVersion}>Save current version</button>{versions.length ? versions.map((version) => <article className="pg-version-row" key={`${version.identity.dashboardId}-${version.revision.revision}`}><div><strong>Version {version.revision.revision}</strong><small>{new Date(version.revision.updatedAt).toLocaleString()}</small></div><button onClick={() => { setDashboard(clone(version.config)); close(); }}>Restore</button></article>) : <div className="pg-modal-empty">No saved versions yet.</div>}</div>}
+      {panel === 'templates' && <div className="pg-template-grid">{dashboardTemplates.map((template: any) => <button className="pg-template-card" key={template.id} onClick={() => applyTemplate(template.config)}><span style={{ background: template.previewColor }} /><strong>{template.name}</strong><small>{template.description}</small><em>{template.category}</em></button>)}</div>}
+      {panel === 'versions' && <div className="pg-modal-stack"><p>Save named milestones locally today; replace the repository adapter with your authenticated API for team history.</p><button className="pg-primary-action" onClick={saveVersion}>Save current version</button>{versions.length ? versions.map((version: any) => <article className="pg-version-row" key={`${version.identity.dashboardId}-${version.revision.revision}`}><div><strong>Version {version.revision.revision}</strong><small>{new Date(version.revision.updatedAt).toLocaleString()}</small></div><button onClick={() => { setDashboard(clone(version.config)); close(); }}>Restore</button></article>) : <div className="pg-modal-empty">No saved versions yet.</div>}</div>}
       <ErrorBoundary name={panelTitle}>
         <Suspense fallback={<PanelSpinner label={panelTitle} />}>
-          {panel === 'share' && <LazySharePanel dashboard={dashboard} onUpdate={(patch) => update(patch)} />}
+          {panel === 'share' && <LazySharePanel dashboard={dashboard} onUpdate={(patch: any) => update(patch)} />}
           {panel === 'collaborate' && <LazyCollaborationPanel dashboardId={dashboard.id} dashboardTitle={dashboard.title} />}
           {panel === 'security' && <LazySecurityPanel />}
           {panel === 'branding' && <LazyBrandingPanel onThemeApplied={handleBrandingTheme} />}
@@ -519,7 +519,7 @@ const EnterpriseControls = memo(function EnterpriseControls({ renderBuilder }: {
 export function PersistentDashboardBuilder({ initialDashboard }: { initialDashboard: DashboardConfig }) {
   const [dashboard, setDashboard] = useState<DashboardConfig | undefined>();
   const { saveCurrentDashboard, autosaveActive } = useBuilderStore();
-  useEffect(() => { let active = true; browserDashboardRepository.get(localSession.workspaceId, initialDashboard.id).then((stored) => { if (active) setDashboard(stored?.config ?? initialDashboard); }); return () => { active = false; }; }, [initialDashboard]);
+  useEffect(() => { let active = true; browserDashboardRepository.get(localSession.workspaceId, initialDashboard.id).then((stored: any) => { if (active) setDashboard(stored?.config ?? initialDashboard); }); return () => { active = false; }; }, [initialDashboard]);
   useEffect(() => { if (autosaveActive) autosaveController.start(() => saveCurrentDashboard()); return () => autosaveController.stop(); }, [autosaveActive, saveCurrentDashboard]);
   return dashboard ? (
     <ErrorBoundary name="DashboardBuilder" fallback={<div className="pg-empty">Dashboard failed to load. <button onClick={() => window.location.reload()}>Reload</button></div>}>
