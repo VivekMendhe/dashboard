@@ -25,7 +25,145 @@ const Chart = ({ kind, ...props }: WidgetRenderProps & { kind: 'bar'|'line'|'are
   return <ResponsiveContainer width="100%" height="100%"><AreaChart data={data}>{common}<Area type="monotone" dataKey={yKey} stroke={color} fill={color} fillOpacity={.2} /></AreaChart></ResponsiveContainer>;
 };
 
-const Kpi = ({ widget, data, theme }: WidgetRenderProps) => { const o = widget.options ?? {}; const key = String(o.valueKey ?? 'value'); const value = o.value ?? data[0]?.[key] ?? '—'; return <div className="dg-kpi"><span>{String(o.label ?? widget.title ?? 'Metric')}</span><strong style={{ color: String(o.color ?? theme.primary) }}>{String(o.prefix ?? '')}{String(value)}{String(o.suffix ?? '')}</strong>{o.trend || o.change ? <small>{String(o.trend ?? o.change)}</small> : null}</div> };
+/* Universal Enterprise KPI Widget */
+/* Helper for sparkline SVG path */
+function generateSparkPath(points: number[]): string {
+  if (!points || points.length === 0) return '';
+  const min = Math.min(...points);
+  const max = Math.max(...points);
+  const range = max - min || 1;
+  const w = 120, h = 32;
+  const pts = points.map((val, i) => {
+    const x = (i / Math.max(1, points.length - 1)) * w;
+    const y = h - 3 - ((val - min) / range) * (h - 6);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  return `M ${pts.join(' L ')}`;
+}
+
+/* Universal Enterprise KPI Widget */
+const Kpi = ({ widget, data = [], theme }: WidgetRenderProps) => {
+  const o = widget?.options ?? {};
+  const variant = String(o.variant ?? 'standard'); // standard | sparkline | progress | badge
+  const key = String(o.valueKey ?? 'value');
+  const safeData = Array.isArray(data) ? data : [];
+  
+  // 1. Compute Metric Value
+  let rawValue: string | number = o.value !== undefined && o.value !== '' ? o.value : (safeData[0]?.[key] ?? '0');
+  let numVal = typeof rawValue === 'number' ? rawValue : parseFloat(String(rawValue).replace(/[^0-9.-]/g, ''));
+  const isNumeric = !isNaN(numVal);
+
+  // Format value if number formatting specified
+  let displayValue = String(rawValue);
+  if (isNumeric && o.formatNumber && o.formatNumber !== 'none') {
+    try {
+      if (o.formatNumber === 'compact') {
+        displayValue = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(numVal);
+      } else if (o.formatNumber === 'integer') {
+        displayValue = Math.round(numVal).toLocaleString();
+      } else if (o.formatNumber === 'currency') {
+        displayValue = numVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      }
+    } catch {
+      displayValue = String(rawValue);
+    }
+  }
+
+  // 2. Compute Trend / Change
+  let trendText = String(o.trend ?? o.change ?? '');
+  let trendDirection: 'up' | 'down' | 'neutral' = 'neutral';
+  
+  if (trendText) {
+    if (trendText.startsWith('+') || trendText.includes('↑') || trendText.toLowerCase().includes('up')) trendDirection = 'up';
+    else if (trendText.startsWith('-') || trendText.includes('↓') || trendText.toLowerCase().includes('down')) trendDirection = 'down';
+  } else if (safeData.length >= 2 && o.autoTrend !== false) {
+    // Auto-calculate trend from first 2 rows of dataset if available
+    const prevVal = Number(safeData[1]?.[key] ?? 0);
+    if (isNumeric && !isNaN(prevVal) && prevVal !== 0) {
+      const diffPct = ((numVal - prevVal) / Math.abs(prevVal)) * 100;
+      trendDirection = diffPct > 0 ? 'up' : diffPct < 0 ? 'down' : 'neutral';
+      trendText = `${diffPct > 0 ? '+' : ''}${diffPct.toFixed(1)}%`;
+    }
+  }
+
+  // Invert colors if needed (e.g. for cost, bounce rate, errors)
+  const invert = Boolean(o.invertTrend);
+  const isPositive = invert ? trendDirection === 'down' : trendDirection === 'up';
+  const isNegative = invert ? trendDirection === 'up' : trendDirection === 'down';
+  const trendClass = isPositive ? 'trend-positive' : isNegative ? 'trend-negative' : 'trend-neutral';
+  const trendArrow = trendDirection === 'up' ? '↑' : trendDirection === 'down' ? '↓' : '';
+
+  // 3. Goal / Target Calculation (Progress variant)
+  const targetVal = Math.max(1, Number(o.targetValue ?? 100) || 100);
+  const progressRatio = isNumeric ? Math.min(100, Math.max(0, (numVal / targetVal) * 100)) : 0;
+
+  // 4. Sparkline Points calculation (pure, no React hooks)
+  let sparkSvgPath = '';
+  if (variant === 'sparkline' && safeData.length > 0) {
+    const sparkKey = String(o.sparklineKey ?? key);
+    const pts = safeData.slice(0, 16).map((d) => Number(d[sparkKey] ?? 0)).reverse();
+    sparkSvgPath = generateSparkPath(pts);
+  }
+
+  const primaryColor = String(o.color ?? theme?.primary ?? '#2563eb');
+  const icon = String(o.icon ?? '');
+
+  return (
+    <div className={`dg-kpi dg-kpi-${variant}`} style={{ '--kpi-accent': primaryColor } as React.CSSProperties}>
+      {/* Header with Label and optional Icon badge */}
+      <div className="dg-kpi-head">
+        <span className="dg-kpi-label">{String(o.label ?? widget?.title ?? 'Metric')}</span>
+        {icon && <div className="dg-kpi-icon">{icon}</div>}
+      </div>
+
+      {/* Main Metric Value Row */}
+      <div className="dg-kpi-body">
+        <div className="dg-kpi-value-wrap">
+          <strong className="dg-kpi-val" style={{ color: primaryColor }}>
+            {String(o.prefix ?? '')}{displayValue}{String(o.suffix ?? '')}
+          </strong>
+          {trendText && variant !== 'progress' && (
+            <span className={`dg-kpi-trend ${trendClass}`} title="Metric trend">
+              {trendArrow} {trendText}
+            </span>
+          )}
+        </div>
+
+        {/* Progress Bar Variant */}
+        {variant === 'progress' && (
+          <div className="dg-kpi-progress-wrap">
+            <div className="dg-kpi-progress-meta">
+              <span>Goal: {String(o.prefix ?? '')}{targetVal.toLocaleString()}{String(o.suffix ?? '')}</span>
+              <strong>{progressRatio.toFixed(0)}%</strong>
+            </div>
+            <div className="dg-kpi-progress-track">
+              <div
+                className="dg-kpi-progress-fill"
+                style={{ width: `${progressRatio}%`, background: primaryColor }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Sparkline Variant */}
+        {variant === 'sparkline' && (
+          <div className="dg-kpi-spark-wrap">
+            {sparkSvgPath ? (
+              <svg viewBox="0 0 120 32" className="dg-kpi-sparkline" preserveAspectRatio="none">
+                <path d={sparkSvgPath} fill="none" stroke={primaryColor} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            ) : (
+              <div className="dg-kpi-spark-hint">No trend data</div>
+            )}
+          </div>
+        )}
+
+        {/* Subtitle / Context notes */}
+        {o.subtext && <div className="dg-kpi-subtext">{String(o.subtext)}</div>}
+      </div>
+    </div>
+  );
+};
 const Table = ({ widget, data }: WidgetRenderProps) => { const columns = (widget.options?.columns as string[] | undefined) ?? Object.keys(data[0] ?? {}); return data.length ? <div className="dg-table-wrap"><table><thead><tr>{columns.map(c => <th key={c}>{c}</th>)}</tr></thead><tbody>{data.map((row,i) => <tr key={i}>{columns.map(c => <td key={c}>{String(row[c] ?? '')}</td>)}</tr>)}</tbody></table></div> : <Empty widget={widget} data={data} loading={false} filters={{}} theme={{} as never} /> };
 const Text = ({ widget }: WidgetRenderProps) => <div className="dg-text">{String(widget.options?.content ?? widget.title ?? '')}</div>;
 const Divider = () => <hr className="dg-divider" />;

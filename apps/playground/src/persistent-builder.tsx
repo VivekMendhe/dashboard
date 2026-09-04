@@ -1,5 +1,5 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ConnectionConfig, ConnectionTestResult, ConnectionType, DashboardConfig, DataRecord, SchemaColumn, SchemaInfo, SchemaTable } from '@dashboard-generator/core';
+import type { ConnectionConfig, ConnectionTestResult, ConnectionType, DashboardConfig, DataRecord, DatasetConfig, SchemaColumn, SchemaInfo, SchemaTable } from '@dashboard-generator/core';
 import { browserDashboardRepository, connectionManager, CONNECTION_TYPES, dashboardTemplates, localSession, useBuilderStore, dashboardManager, autosaveController, brandingManager, dedupeRequest, globalCache, perfMonitor, ErrorBoundary, PanelSpinner, LazySharePanel, LazyCollaborationPanel, LazySecurityPanel, LazyBrandingPanel, LazyPluginPanel, LazyAIPanel, LazyDashboardManager, LazyResponsivePanel, LazyAdminPanel, PerfMonitorPanel, type ToolbarItem } from '@dashboard-generator/playground';
 import { DashboardBuilder } from './builder';
 
@@ -12,7 +12,7 @@ const clone = <T,>(value: T) => JSON.parse(JSON.stringify(value)) as T;
 /* ------------------------------------------------------------------ */
 
 const DataSourceManager = memo(function DataSourceManager() {
-  const { connections, activeConnectionId, connectionSchemas, connectionTestResults, connectionTesting, setActiveConnection, addConnection, updateConnection, removeConnection, testConnection, refreshSchema, previewData, closeDataSourceManager } = useBuilderStore();
+  const { connections, activeConnectionId, connectionSchemas, connectionTestResults, connectionTesting, setActiveConnection, addConnection, updateConnection, removeConnection, testConnection, refreshSchema, previewData, closeDataSourceManager, addDataset } = useBuilderStore();
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState<DsmTab>('schema');
   const [previewData_, setPreviewData_] = useState<DataRecord[]>([]);
@@ -22,6 +22,7 @@ const DataSourceManager = memo(function DataSourceManager() {
   const [filterType, setFilterType] = useState<ConnectionType | 'all'>('all');
   const [newConnType, setNewConnType] = useState<ConnectionType>('rest');
   const [showNewForm, setShowNewForm] = useState(false);
+  const [dsmNotice, setDsmNotice] = useState('');
 
   const conn = connections.find((c) => c.id === activeConnectionId);
   const schema = conn ? connectionSchemas[conn.id] : undefined;
@@ -102,6 +103,58 @@ const DataSourceManager = memo(function DataSourceManager() {
       } catch { setPreviewError('Invalid JSON'); setPreviewData_([]); }
     }
   }, [connections]);
+
+  const handleAddTableAsDataset = useCallback((table: SchemaTable) => {
+    if (!conn) return;
+    const fields = (table.columns ?? []).map((c: any) => ({
+      name: c.name,
+      label: c.name,
+      type: (c.type?.toLowerCase().includes('int') || c.type?.toLowerCase().includes('float') || c.type?.toLowerCase().includes('num')
+        ? 'number'
+        : c.type?.toLowerCase().includes('date') || c.type?.toLowerCase().includes('time')
+        ? 'date'
+        : 'string') as const,
+    }));
+    const datasetId = `ds-${table.name.toLowerCase().replace(/[^a-z0-9_-]/g, '_')}-${Date.now()}`;
+    addDataset({
+      id: datasetId,
+      name: `${conn.name}: ${table.name}`,
+      datasource: {
+        kind: conn.type as any,
+        connectionId: conn.id,
+        query: `SELECT * FROM ${table.name}`,
+      },
+      fields,
+    });
+    setDsmNotice(`✓ Added dataset "${conn.name}: ${table.name}" to dashboard!`);
+    setTimeout(() => setDsmNotice(''), 3500);
+  }, [conn, addDataset]);
+
+  const handleSavePreviewDataset = useCallback((name: string, queryOrData: string | DataRecord[]) => {
+    if (!conn) return;
+    const fields = previewData_.length > 0
+      ? Object.keys(previewData_[0]).map((key) => {
+          const sample = previewData_[0][key];
+          return {
+            name: key,
+            label: key,
+            type: (typeof sample === 'number' ? 'number' : typeof sample === 'boolean' ? 'boolean' : 'string') as const,
+          };
+        })
+      : [];
+    const isFile = ['csv', 'excel', 'jsonfile'].includes(conn.type);
+    const datasetId = `ds-query-${Date.now()}`;
+    addDataset({
+      id: datasetId,
+      name: `${conn.name}: ${name}`,
+      datasource: isFile
+        ? { kind: 'static', data: previewData_ }
+        : { kind: conn.type as any, connectionId: conn.id, query: typeof queryOrData === 'string' ? queryOrData : previewQuery },
+      fields,
+    });
+    setDsmNotice(`✓ Saved dataset "${conn.name}: ${name}" to dashboard!`);
+    setTimeout(() => setDsmNotice(''), 3500);
+  }, [conn, previewData_, previewQuery, addDataset]);
 
   if (!conn && !showNewForm) {
     return (
@@ -214,14 +267,15 @@ const DataSourceManager = memo(function DataSourceManager() {
         </div>
       </div>
       <div className="pg-dsm-main">
+        {dsmNotice && <div className="pg-dsm-notice" style={{ padding: '8px 14px', background: '#dcfce7', color: '#15803d', borderRadius: '8px', margin: '0 0 12px', fontWeight: 600, fontSize: '12px' }}>{dsmNotice}</div>}
         <ConnectionForm conn={conn} onUpdate={updateConnection} onTest={handleTest} testing={testing} testResult={testResult} onRefreshSchema={handleRefreshSchema} />
         <div className="pg-dsm-tabs">
           <button className={activeTab === 'schema' ? 'active' : ''} onClick={() => setActiveTab('schema')}>Schema</button>
           <button className={activeTab === 'preview' ? 'active' : ''} onClick={() => setActiveTab('preview')}>Preview</button>
           <button className={activeTab === 'settings' ? 'active' : ''} onClick={() => setActiveTab('settings')}>Settings</button>
         </div>
-        {activeTab === 'schema' && <SchemaExplorer schema={schema} onRefresh={handleRefreshSchema} />}
-        {activeTab === 'preview' && <DataPreview conn={conn} data={previewData_} loading={previewLoading} error={previewError} query={previewQuery} onQueryChange={setPreviewQuery} onRun={handlePreview} onFileImport={handleFileImport} />}
+        {activeTab === 'schema' && <SchemaExplorer schema={schema} onRefresh={handleRefreshSchema} onAddTableAsDataset={handleAddTableAsDataset} />}
+        {activeTab === 'preview' && <DataPreview conn={conn} data={previewData_} loading={previewLoading} error={previewError} query={previewQuery} onQueryChange={setPreviewQuery} onRun={handlePreview} onFileImport={handleFileImport} onSaveDataset={handleSavePreviewDataset} />}
         {activeTab === 'settings' && <ConnectionSettings conn={conn} onUpdate={updateConnection} onDelete={() => { removeConnection(conn.id); closeDataSourceManager(); }} />}
       </div>
     </div>
@@ -295,7 +349,11 @@ const ConnectionForm = memo(function ConnectionForm({ conn, onUpdate, onTest, te
 /*  SchemaExplorer                                                      */
 /* ------------------------------------------------------------------ */
 
-const SchemaExplorer = memo(function SchemaExplorer({ schema, onRefresh }: { schema?: SchemaInfo; onRefresh: () => void }) {
+const SchemaExplorer = memo(function SchemaExplorer({ schema, onRefresh, onAddTableAsDataset }: {
+  schema?: SchemaInfo;
+  onRefresh: () => void;
+  onAddTableAsDataset?: (table: SchemaTable) => void;
+}) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   if (!schema || schema.tables.length === 0) {
     return (
@@ -311,12 +369,24 @@ const SchemaExplorer = memo(function SchemaExplorer({ schema, onRefresh }: { sch
       <div className="pg-dsm-schema-header"><span>{schema.tables.length} table{schema.tables.length !== 1 ? 's' : ''}</span><small>Fetched {new Date(schema.fetchedAt).toLocaleTimeString()}</small></div>
       {schema.tables.map((table: any) => (
         <div key={table.name} className="pg-dsm-schema-table">
-          <button className="pg-dsm-schema-table-head" onClick={() => toggle(table.name)}>
-            <span className="pg-dsm-schema-arrow">{expanded[table.name] ? '▾' : '▸'}</span>
-            <span className="pg-dsm-schema-table-icon">⊞</span>
-            <span className="pg-dsm-schema-table-name">{table.name}</span>
-            {table.rowCount !== undefined && <span className="pg-dsm-schema-table-count">{table.rowCount.toLocaleString()} rows</span>}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', width: '100%', gap: '6px' }}>
+            <button className="pg-dsm-schema-table-head" onClick={() => toggle(table.name)} style={{ flex: 1 }}>
+              <span className="pg-dsm-schema-arrow">{expanded[table.name] ? '▾' : '▸'}</span>
+              <span className="pg-dsm-schema-table-icon">⊞</span>
+              <span className="pg-dsm-schema-table-name">{table.name}</span>
+              {table.rowCount !== undefined && <span className="pg-dsm-schema-table-count">{table.rowCount.toLocaleString()} rows</span>}
+            </button>
+            {onAddTableAsDataset && (
+              <button
+                className="pg-primary-action"
+                style={{ padding: '3px 9px', fontSize: '11px', minHeight: '26px', whiteSpace: 'nowrap' }}
+                title={`Add table "${table.name}" as dashboard dataset`}
+                onClick={() => onAddTableAsDataset(table)}
+              >
+                + Add Dataset
+              </button>
+            )}
+          </div>
           {expanded[table.name] && (
             <div className="pg-dsm-schema-columns">
               {table.columns.map((col: any) => (
@@ -339,8 +409,8 @@ const SchemaExplorer = memo(function SchemaExplorer({ schema, onRefresh }: { sch
 /*  DataPreview                                                         */
 /* ------------------------------------------------------------------ */
 
-const DataPreview = memo(function DataPreview({ conn, data, loading, error, query, onQueryChange, onRun, onFileImport }: {
-  conn: ConnectionConfig; data: DataRecord[]; loading: boolean; error: string; query: string; onQueryChange: (q: string) => void; onRun: () => void; onFileImport: (id: string, text: string) => void;
+const DataPreview = memo(function DataPreview({ conn, data, loading, error, query, onQueryChange, onRun, onFileImport, onSaveDataset }: {
+  conn: ConnectionConfig; data: DataRecord[]; loading: boolean; error: string; query: string; onQueryChange: (q: string) => void; onRun: () => void; onFileImport: (id: string, text: string) => void; onSaveDataset?: (name: string, queryOrData: string | DataRecord[]) => void;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const isFile = ['csv', 'excel', 'jsonfile'].includes(conn.type);
@@ -371,6 +441,18 @@ const DataPreview = memo(function DataPreview({ conn, data, loading, error, quer
       {error && <div className="pg-dsm-preview-error">{error}</div>}
       {data.length > 0 ? (
         <div className="pg-dsm-preview-table-wrap">
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 2px 8px' }}>
+            <span style={{ fontSize: '11px', color: '#64748b' }}>Showing {Math.min(100, data.length)} rows</span>
+            {onSaveDataset && (
+              <button
+                className="pg-primary-action"
+                style={{ padding: '3px 10px', fontSize: '11px', minHeight: '26px' }}
+                onClick={() => onSaveDataset(`${conn.name} Query`, isFile ? data : query)}
+              >
+                + Save as Dashboard Dataset
+              </button>
+            )}
+          </div>
           <table className="pg-dsm-preview-table">
             <thead><tr>{columns.map((col) => <th key={col}>{col}</th>)}</tr></thead>
             <tbody>{data.slice(0, 100).map((row, i) => <tr key={i}>{columns.map((col) => <td key={col}>{String(row[col] ?? '')}</td>)}</tr>)}</tbody>
@@ -455,6 +537,31 @@ const EnterpriseControls = memo(function EnterpriseControls({ renderBuilder }: {
   const handleApplyAI = useCallback((config: DashboardConfig) => { setDashboard(config); close(); }, [setDashboard, close]);
   const handleBrandingTheme = useCallback(() => brandingManager.applyTheme(false), []);
 
+  const handleExportPDF = useCallback(async () => {
+    try {
+      const el = document.querySelector<HTMLElement>('.pg-viewport') ?? document.querySelector<HTMLElement>('.pg-canvas-inner');
+      if (!el) {
+        window.print();
+        return;
+      }
+      const html2canvasModule = await import('html2canvas');
+      const html2canvas = (html2canvasModule as any).default ?? html2canvasModule;
+      const { jsPDF } = await import('jspdf');
+
+      const canvas = await html2canvas(el, { scale: 1.5, useCORS: true, logging: false });
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF({
+        orientation: canvas.width > canvas.height ? 'landscape' : 'portrait',
+        unit: 'px',
+        format: [canvas.width, canvas.height],
+      });
+      pdf.addImage(imgData, 'PNG', 0, 0, canvas.width, canvas.height);
+      pdf.save(`${dashboard.title.toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'dashboard'}.pdf`);
+    } catch (e) {
+      window.print();
+    }
+  }, [dashboard.title]);
+
   const toolbarItems = useMemo(() => [
     { id: 'dashboards', label: 'Dashboards', icon: '📋', onClick: openDashboardList },
     { id: 'templates', label: 'Templates', icon: '📑', onClick: () => setPanel('templates') },
@@ -469,9 +576,9 @@ const EnterpriseControls = memo(function EnterpriseControls({ renderBuilder }: {
     { id: 'responsive', label: 'Responsive', icon: '📱', onClick: () => setPanel('responsive') },
     { id: 'admin', label: 'Admin', icon: '⚙', onClick: () => setPanel('admin'), fontWeight: 600 },
     { id: 'schedule', label: 'Schedule', icon: '⏰', onClick: () => setPanel('schedule') },
-    { id: 'export', label: 'Export PDF', icon: '📄', onClick: () => window.print() },
+    { id: 'export', label: 'Export PDF', icon: '📄', onClick: handleExportPDF },
     { id: 'autosave', label: autosaveActive ? '● Auto' : '○ Manual', icon: autosaveActive ? '●' : '○', onClick: toggleAutosave, fontWeight: 400 },
-  ], [openDashboardList, openVersions, openDataSourceManager, setPanel, autosaveActive, toggleAutosave]);
+  ], [openDashboardList, openVersions, openDataSourceManager, setPanel, autosaveActive, toggleAutosave, handleExportPDF]);
 
   const toolbarBadges = useMemo(() => {
     const badges: Record<string, string> = {};

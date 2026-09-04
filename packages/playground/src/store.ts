@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Bookmark, ConnectionConfig, ConnectionTestResult, DashboardConfig, DashboardMeta, DashboardStateSnapshot, DashboardVariable, DashboardWidget, FilterConfig, GridPosition, Primitive, SavedView, SchemaInfo } from '@dashboard-generator/core';
+import type { Bookmark, ConnectionConfig, ConnectionTestResult, DashboardConfig, DashboardMeta, DashboardStateSnapshot, DashboardVariable, DashboardWidget, DatasetConfig, FilterConfig, GridPosition, Primitive, SavedView, SchemaInfo } from '@dashboard-generator/core';
 import type { SnapGuide, DistanceLabel } from './snap-engine';
 import { alignLeft, alignRight, alignTop, alignBottom, centerHorizontal, centerVertical, equalWidth, equalHeight, distributeHorizontally, distributeVertically, groupWidgets, ungroupWidgets, getGroupMembers, lockWidgets, unlockWidgets, hideWidgets, showWidgets } from './layout-tools';
 import { connectionManager } from './connection-manager';
@@ -75,6 +75,8 @@ interface BuilderState {
   setFilter(id: string, value: Primitive): void;
   clearFilters(): void;
   addFilter(filter: FilterConfig): void;
+  updateFilter(id: string, patch: Partial<FilterConfig>): void;
+  moveFilter(id: string, direction: -1 | 1): void;
   removeFilter(id: string): void;
   setMarquee(rect: MarqueeRect | null): void;
   /** Update snap guides and distances during drag. */
@@ -132,6 +134,9 @@ interface BuilderState {
   deleteView(viewId: string): void;
   refreshBookmarks(): void;
   refreshSavedViews(): void;
+  /* Dataset management */
+  addDataset(dataset: DatasetConfig): void;
+  removeDataset(id: string): void;
   /* Dashboard management */
   openDashboardList(): void;
   closeDashboardList(): void;
@@ -189,14 +194,20 @@ const defaultOptionsForType = (type: string): Record<string, unknown> => {
 const wideTypes = ['table','heatmap','treemap','sankey','sunburst','map','iframe','timeline','calendar'];
 const tallTypes = ['gauge','funnel','radar','candlestick','waterfall'];
 const smallTypes = ['kpi','progress'];
-const makeWidget = (type: string, index: number): DashboardWidget => {
+const makeWidget = (type: string, existingWidgets: DashboardWidget[] = []): DashboardWidget => {
   const widgetWidth = wideTypes.includes(type) ? 8 : smallTypes.includes(type) ? 3 : 4;
   const widgetHeight = wideTypes.includes(type) ? 5 : tallTypes.includes(type) ? 4 : smallTypes.includes(type) ? 2 : 3;
+  const w = Math.min(12, widgetWidth);
+  const h = widgetHeight;
+  let nextY = 0;
+  if (existingWidgets.length > 0) {
+    nextY = Math.max(...existingWidgets.map((w) => w.position.y + w.position.h));
+  }
   return {
     id: `${type}-${Date.now()}`,
     type,
     title: type === 'kpi' ? 'New metric' : `New ${type} widget`,
-    position: { x: (index * 3) % 12, y: Math.floor(index / 4) * 3 + 6, w: widgetWidth, h: widgetHeight, minW: smallTypes.includes(type) ? 2 : 3, minH: smallTypes.includes(type) ? 2 : 3, maxW: 12, maxH: 12 },
+    position: { x: 0, y: nextY, w, h, minW: smallTypes.includes(type) ? 2 : 3, minH: smallTypes.includes(type) ? 2 : 3, maxW: 12, maxH: 12 },
     datasource: { kind: 'static', data: defaultDataForType(type) },
     options: defaultOptionsForType(type),
   };
@@ -273,7 +284,11 @@ export const useBuilderStore = create<BuilderState>((set, get) => {
 
     clearSelection: () => set({ selectedIds: [], selectedId: undefined }),
 
-    add: type => { const state=get(); const widget=makeWidget(type,state.dashboard.widgets.length); pushHistory({...state.dashboard,widgets:[...state.dashboard.widgets,widget]}); set({selectedId:widget.id, selectedIds:[widget.id], focusedId:widget.id}); },
+    add: type => { const state=get(); const widget=makeWidget(type, state.dashboard.widgets); pushHistory({...state.dashboard,widgets:[...state.dashboard.widgets,widget]}); set({selectedId:widget.id, selectedIds:[widget.id], focusedId:widget.id}); },
+
+    addDataset: dataset => { const state=get(); const existing=state.dashboard.datasets ?? []; const updated=[...existing.filter(d=>d.id!==dataset.id), dataset]; pushHistory({...state.dashboard,datasets:updated}); },
+
+    removeDataset: id => { const state=get(); const existing=state.dashboard.datasets ?? []; pushHistory({...state.dashboard,datasets:existing.filter(d=>d.id!==id)}); },
 
     update: (id, patch) => { const state=get(); pushHistory({...state.dashboard,widgets:state.dashboard.widgets.map(w => w.id===id ? {...w,...patch} : w)}); },
 
@@ -298,6 +313,8 @@ export const useBuilderStore = create<BuilderState>((set, get) => {
     setFilter:(id,value)=>set(state=>({filterValues:{...state.filterValues,[id]:value}})),
     clearFilters:()=>set({filterValues:{}}),
     addFilter:filter=>{ const state=get(); pushHistory({...state.dashboard,filters:[...(state.dashboard.filters??[]),filter]}); },
+    updateFilter:(id,patch)=>{ const state=get(); pushHistory({...state.dashboard,filters:(state.dashboard.filters??[]).map(filter=>filter.id===id?{...filter,...patch}:filter)}); },
+    moveFilter:(id,direction)=>{ const state=get(); const filters=[...(state.dashboard.filters??[])]; const index=filters.findIndex(filter=>filter.id===id); const target=index+direction; if(index<0||target<0||target>=filters.length)return; const [moved]=filters.splice(index,1); filters.splice(target,0,moved); pushHistory({...state.dashboard,filters}); },
     removeFilter:id=>{ const state=get(); pushHistory({...state.dashboard,filters:(state.dashboard.filters??[]).filter(filter=>filter.id!==id)}); },
 
     setMarquee: (rect) => set({ marquee: rect }),

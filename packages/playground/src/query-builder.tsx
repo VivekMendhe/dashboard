@@ -153,12 +153,21 @@ const generateSqlPreview = (binding: WidgetBinding, sourceName: string): string 
 
 function DatasetSelector({ dashboard, value, onChange }: { dashboard: DashboardConfig; value?: string; onChange: (datasetId?: string) => void }) {
   const datasets = dashboard.datasets ?? [];
+  const connections = useBuilderStore((s) => s.connections);
   const [showCreate, setShowCreate] = useState(false);
   const [newName, setNewName] = useState('New dataset');
+  const [selectedConnId, setSelectedConnId] = useState('');
 
   const createDataset = () => {
     const id = `dataset-${Date.now()}`;
-    const newDs = { id, name: newName, datasource: { kind: 'static' as const, data: [] } };
+    const conn = connections.find((c) => c.id === selectedConnId);
+    const newDs = {
+      id,
+      name: newName,
+      datasource: conn
+        ? ({ kind: conn.type as any, connectionId: conn.id, query: 'SELECT * FROM data' } as any)
+        : { kind: 'static' as const, data: [] },
+    };
     const updated = { ...dashboard, datasets: [...datasets, newDs] };
     useBuilderStore.getState().setDashboard(updated);
     onChange(id);
@@ -178,8 +187,16 @@ function DatasetSelector({ dashboard, value, onChange }: { dashboard: DashboardC
       {showCreate && (
         <div className="qb-create-dataset">
           <input className="qb-input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Dataset name" />
-          <button className="qb-btn qb-btn-primary" onClick={createDataset}>Create</button>
-          <button className="qb-btn" onClick={() => setShowCreate(false)}>Cancel</button>
+          {connections.length > 0 && (
+            <select className="qb-select" value={selectedConnId} onChange={(e) => setSelectedConnId(e.target.value)}>
+              <option value="">Static / Mock data</option>
+              {connections.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.type})</option>)}
+            </select>
+          )}
+          <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+            <button className="qb-btn qb-btn-primary" onClick={createDataset}>Create</button>
+            <button className="qb-btn" onClick={() => setShowCreate(false)}>Cancel</button>
+          </div>
         </div>
       )}
     </div>

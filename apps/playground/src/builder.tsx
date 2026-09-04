@@ -13,7 +13,7 @@ const chartTypes = ['kpi','bar','line','area','pie','donut','gauge','funnel','sc
 const financialTypes = ['waterfall','candlestick','sankey','sunburst'];
 const mediaTypes = ['map','markdown','image','video','iframe'];
 const utilityTypes = ['progress','timeline','calendar'];
-const category = (type: string) => chartTypes.includes(type) || financialTypes.includes(type) ? 'Charts' : mediaTypes.includes(type) ? 'Media' : utilityTypes.includes(type) ? 'Utility' : type === 'table' ? 'Data' : 'Layout';
+const category = (type: string) => chartTypes.includes(type) ? 'Charts' : financialTypes.includes(type) ? 'Financial' : mediaTypes.includes(type) ? 'Media' : utilityTypes.includes(type) ? 'Utility' : type === 'table' ? 'Data' : 'Layout';
 const icon: Record<string, string> = { kpi:'◆', bar:'▥', line:'⌁', area:'◒', pie:'◔', donut:'◉', gauge:'◎', funnel:'▼', scatter:'⬡', bubble:'●', heatmap:'▦', treemap:'⊞', radar:'⬢', histogram:'▥', waterfall:'▥', candlestick:'│', sankey:'ਯ', sunburst:'◕', map:'⊛', markdown:'M', image:'⬜', video:'▶', iframe:'⧉', progress:'◔', timeline:'⋯', table:'▤', text:'T', divider:'—' };
 const defaultPosition = (type: string) => {
   const wide = ['table','heatmap','treemap','sankey','sunburst','map','iframe','timeline','calendar'];
@@ -47,7 +47,8 @@ function WidgetContent({ widget }: { widget: DashboardWidget }) {
   useEffect(() => { let active = true; setLoading(Boolean(source)); loadData(source).then((result) => { if (active) setData(result.data); }).catch(() => active && setData([])).finally(() => active && setLoading(false)); return () => { active = false; }; }, [source]);
   if (!definition) return <div className="pg-empty">Unknown widget</div>;
   const props: WidgetRenderProps = { widget, data: filterData(data, filters, dashboard.filters), loading, filters, theme: dark ? darkTheme : lightTheme };
-  return <div className="pg-widget-content">{loading ? <div className="pg-widget-skeleton"><div className="pg-skeleton-line" style={{width:'60%'}} /><div className="pg-skeleton-line" style={{width:'80%'}} /><div className="pg-skeleton-line" style={{width:'40%'}} /></div> : definition.renderer(props)}</div>;
+  const Renderer = definition.renderer;
+  return <div className="pg-widget-content">{loading ? <div className="pg-widget-skeleton"><div className="pg-skeleton-line" style={{width:'60%'}} /><div className="pg-skeleton-line" style={{width:'80%'}} /><div className="pg-skeleton-line" style={{width:'40%'}} /></div> : <Renderer {...props} />}</div>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -212,7 +213,287 @@ function SnapGuideLines({ guides, distances }: { guides: SnapGuide[]; distances:
 function FilterBar() {
   const { dashboard, filterValues, setFilter, clearFilters } = useBuilderStore();
   if (!dashboard.filters?.length) return null;
-  return <div className="pg-filterbar">{dashboard.filters.map((filter) => <label key={filter.id}>{filter.label}<select value={String(filterValues[filter.id] ?? '')} onChange={(e) => setFilter(filter.id, e.target.value)}><option value="">All</option>{filter.options?.map((option) => <option key={String(option.value)} value={String(option.value)}>{option.label}</option>)}</select></label>)}<button onClick={clearFilters}>Clear filters</button></div>;
+  return <div className="pg-filterbar">{dashboard.filters.map((filter) => {
+    const value = filterValues[filter.id];
+    if (filter.type === 'select' || filter.type === 'radio') {
+      return <label key={filter.id}>{filter.label}<select value={String(value ?? '')} onChange={(e) => setFilter(filter.id, e.target.value)}><option value="">All</option>{filter.options?.map((option, idx) => <option key={idx} value={String(option.value)}>{option.label}</option>)}</select></label>;
+    }
+    if (filter.type === 'date') {
+      return <label key={filter.id}>{filter.label}<input type="date" value={String(value ?? '')} onChange={(e) => setFilter(filter.id, e.target.value)} /></label>;
+    }
+    if (filter.type === 'checkbox') {
+      return <label key={filter.id}>{filter.label}<input type="checkbox" checked={Boolean(value)} onChange={(e) => setFilter(filter.id, e.currentTarget.checked)} /></label>;
+    }
+    return <label key={filter.id}>{filter.label}<input type="search" value={String(value ?? '')} onChange={(e) => setFilter(filter.id, e.target.value)} /></label>;
+  })}<button onClick={clearFilters}>Clear filters</button></div>;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Collision resolver – prevents overlapping cards during resize     */
+/* ------------------------------------------------------------------ */
+
+function resolveCollisions(
+  activeId: string,
+  newPos: GridPosition,
+  allWidgets: DashboardWidget[],
+  cols: number,
+  viewport: 'desktop' | 'laptop' | 'tablet' | 'mobile'
+): DashboardWidget[] {
+  const getWidgetPos = (w: DashboardWidget): GridPosition => {
+    if (w.id === activeId) return { ...newPos };
+    const p = viewport === 'desktop' ? w.position : w.positions?.[viewport] ?? w.position;
+    const minH = ['text', 'divider'].includes(w.type) ? 1 : 2;
+    return { ...p, h: Math.max(minH, p.h) };
+  };
+
+  const working = allWidgets.map((w) => ({
+    ...w,
+    _pos: getWidgetPos(w),
+  }));
+
+  let changed = true;
+  let iterations = 0;
+  while (changed && iterations < 50) {
+    changed = false;
+    iterations++;
+    for (let i = 0; i < working.length; i++) {
+      for (let j = 0; j < working.length; j++) {
+        if (i === j) continue;
+        const wA = working[i];
+        const wB = working[j];
+        if (wA.options?.hidden || wB.options?.hidden) continue;
+
+        const a = wA._pos;
+        const b = wB._pos;
+
+        const collides = !(b.x + b.w <= a.x || b.x >= a.x + a.w || b.y + b.h <= a.y || b.y >= a.y + a.h);
+        if (collides) {
+          const moveIdx = wA.id === activeId ? j : wB.id === activeId ? i : Math.max(i, j);
+          const fixedIdx = moveIdx === i ? j : i;
+          const fixed = working[fixedIdx]._pos;
+          const moving = working[moveIdx]._pos;
+
+          if (fixed.x + fixed.w + moving.w <= cols) {
+            moving.x = fixed.x + fixed.w;
+          } else {
+            moving.y = fixed.y + fixed.h;
+            moving.x = Math.min(moving.x, Math.max(0, cols - moving.w));
+          }
+          changed = true;
+        }
+      }
+    }
+  }
+
+  return working.map((w) => {
+    const { _pos, ...rest } = w;
+    if (viewport === 'desktop') {
+      return { ...rest, position: _pos };
+    } else {
+      return { ...rest, positions: { ...rest.positions, [viewport]: _pos } };
+    }
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  CanvaResizeHandles – 8-direction fluid Canva-style resizing      */
+/* ------------------------------------------------------------------ */
+
+type CanvaHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+
+interface CanvaResizeHandlesProps {
+  widget: DashboardWidget;
+  containerWidth: number;
+  viewportCols: number;
+  viewport: 'desktop' | 'laptop' | 'tablet' | 'mobile';
+  scale: number;
+}
+
+function CanvaResizeHandles({ widget, containerWidth, viewportCols, viewport, scale }: CanvaResizeHandlesProps) {
+  const [liveDim, setLiveDim] = useState<{ w: number; h: number; pxW: number; pxH: number } | null>(null);
+  const targetGridRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+
+  const handlePointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>, handle: CanvaHandle) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    const handleEl = e.currentTarget;
+    handleEl.setPointerCapture(e.pointerId);
+
+    const widgetEl = handleEl.closest('.react-grid-item') as HTMLElement;
+    if (!widgetEl) return;
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const pos = positionFor(widget, viewport);
+
+    const MARGIN = 12;
+    const ROW_H = 82;
+    const effectiveWidth = containerWidth || 1000;
+    const COL_W = (effectiveWidth - 24) / viewportCols;
+
+    const minCols = Math.max(widget.type === 'text' || widget.type === 'divider' ? 1 : 2, pos.minW ?? 2);
+    const minRows = Math.max(widget.type === 'text' || widget.type === 'divider' ? 1 : 2, pos.minH ?? 2);
+    const currentW = Math.max(minCols, pos.w);
+    const currentH = Math.max(minRows, pos.h);
+
+    const startPxWidth = currentW * COL_W + (currentW - 1) * MARGIN;
+    const startPxHeight = currentH * ROW_H + (currentH - 1) * MARGIN;
+
+    // Extract start transform px
+    const transformMatch = widgetEl.style.transform.match(/translate\((-?\d+\.?\d*)px,\s*(-?\d+\.?\d*)px\)/);
+    const startLeftPx = transformMatch ? parseFloat(transformMatch[1]) : widgetEl.offsetLeft;
+    const startTopPx = transformMatch ? parseFloat(transformMatch[2]) : widgetEl.offsetTop;
+
+    const minPxW = minCols * COL_W + (minCols - 1) * MARGIN;
+    const minPxH = minRows * ROW_H + (minRows - 1) * MARGIN;
+
+    widgetEl.classList.add('canva-resizing');
+
+    const onPointerMove = (moveEv: PointerEvent) => {
+      const deltaX = (moveEv.clientX - startClientX) / scale;
+      const deltaY = (moveEv.clientY - startClientY) / scale;
+
+      let curPxW = startPxWidth;
+      let curPxH = startPxHeight;
+
+      if (handle.includes('e')) curPxW += deltaX;
+      if (handle.includes('s')) curPxH += deltaY;
+      if (handle.includes('w')) curPxW -= deltaX;
+      if (handle.includes('n')) curPxH -= deltaY;
+
+      curPxW = Math.max(minPxW, curPxW);
+      curPxH = Math.max(minPxH, curPxH);
+
+      // Max width bounded by grid cols
+      const maxCols = handle.includes('w') ? pos.x + currentW : viewportCols - pos.x;
+      const maxPxW = maxCols * COL_W + (maxCols - 1) * MARGIN;
+      curPxW = Math.min(maxPxW, curPxW);
+
+      // Smooth real-time visual tracking at 60fps
+      widgetEl.style.width = `${Math.round(curPxW)}px`;
+      widgetEl.style.height = `${Math.round(curPxH)}px`;
+
+      let curLeftPx = startLeftPx;
+      let curTopPx = startTopPx;
+      if (handle.includes('w')) {
+        curLeftPx = startLeftPx + (startPxWidth - curPxW);
+      }
+      if (handle.includes('n')) {
+        curTopPx = startTopPx + (startPxHeight - curPxH);
+      }
+      widgetEl.style.transform = `translate(${Math.round(curLeftPx)}px, ${Math.round(curTopPx)}px)`;
+
+      // Candidate grid calculation
+      const candidateGridW = Math.max(minCols, Math.min(maxCols, Math.round((curPxW + MARGIN) / (COL_W + MARGIN))));
+      const candidateGridH = Math.max(minRows, Math.min(12, Math.round((curPxH + MARGIN) / (ROW_H + MARGIN))));
+
+      let candidateGridX = pos.x;
+      let candidateGridY = pos.y;
+
+      if (handle.includes('w')) {
+        const diffCols = candidateGridW - currentW;
+        candidateGridX = Math.max(0, pos.x - diffCols);
+      }
+      if (handle.includes('n')) {
+        const diffRows = candidateGridH - currentH;
+        candidateGridY = Math.max(0, pos.y - diffRows);
+      }
+
+      targetGridRef.current = { x: candidateGridX, y: candidateGridY, w: candidateGridW, h: candidateGridH };
+      setLiveDim({ w: candidateGridW, h: candidateGridH, pxW: Math.round(curPxW), pxH: Math.round(curPxH) });
+    };
+
+    const onPointerUp = (upEv: PointerEvent) => {
+      try {
+        handleEl.releasePointerCapture(upEv.pointerId);
+      } catch {}
+
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+
+      widgetEl.classList.remove('canva-resizing');
+
+      const target = targetGridRef.current;
+      const finalW = target ? Math.max(minCols, target.w) : currentW;
+      const finalH = target ? Math.max(minRows, target.h) : currentH;
+      const finalX = target ? target.x : pos.x;
+      const finalY = target ? target.y : pos.y;
+
+      const exactPxW = finalW * COL_W + (finalW - 1) * MARGIN;
+      const exactPxH = finalH * ROW_H + (finalH - 1) * MARGIN;
+      const exactLeftPx = finalX * (COL_W + MARGIN) + 12;
+      const exactTopPx = finalY * (ROW_H + MARGIN) + 40;
+
+      widgetEl.style.width = `${Math.round(exactPxW)}px`;
+      widgetEl.style.height = `${Math.round(exactPxH)}px`;
+      widgetEl.style.transform = `translate(${Math.round(exactLeftPx)}px, ${Math.round(exactTopPx)}px)`;
+
+      setLiveDim(null);
+
+      const finalPos: GridPosition = {
+        x: finalX,
+        y: finalY,
+        w: finalW,
+        h: finalH,
+        minW: minCols,
+        minH: minRows,
+        maxW: pos.maxW,
+        maxH: pos.maxH,
+      };
+
+      const allWidgets = useBuilderStore.getState().dashboard.widgets;
+      const resolved = resolveCollisions(widget.id, finalPos, allWidgets, viewportCols, viewport);
+      useBuilderStore.getState().patchWidgets(resolved);
+
+      targetGridRef.current = null;
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+  }, [widget, containerWidth, viewportCols, viewport, scale]);
+
+  return (
+    <div className="canva-resize-container">
+      {/* 4 Corners: circular dots */}
+      <div className="canva-handle canva-handle-nw" onPointerDown={(e) => handlePointerDown(e, 'nw')}>
+        <div className="canva-handle-corner-dot" />
+      </div>
+      <div className="canva-handle canva-handle-ne" onPointerDown={(e) => handlePointerDown(e, 'ne')}>
+        <div className="canva-handle-corner-dot" />
+      </div>
+      <div className="canva-handle canva-handle-se" onPointerDown={(e) => handlePointerDown(e, 'se')}>
+        <div className="canva-handle-corner-dot" />
+      </div>
+      <div className="canva-handle canva-handle-sw" onPointerDown={(e) => handlePointerDown(e, 'sw')}>
+        <div className="canva-handle-corner-dot" />
+      </div>
+
+      {/* 4 Edges: centered pills */}
+      <div className="canva-handle canva-handle-n" onPointerDown={(e) => handlePointerDown(e, 'n')}>
+        <div className="canva-handle-edge-pill-h" />
+      </div>
+      <div className="canva-handle canva-handle-s" onPointerDown={(e) => handlePointerDown(e, 's')}>
+        <div className="canva-handle-edge-pill-h" />
+      </div>
+      <div className="canva-handle canva-handle-w" onPointerDown={(e) => handlePointerDown(e, 'w')}>
+        <div className="canva-handle-edge-pill-v" />
+      </div>
+      <div className="canva-handle canva-handle-e" onPointerDown={(e) => handlePointerDown(e, 'e')}>
+        <div className="canva-handle-edge-pill-v" />
+      </div>
+
+      {/* Live Dimension Badge */}
+      {liveDim && (
+        <div className="canva-dimension-badge">
+          {liveDim.w} cols × {liveDim.h} rows
+          <span>({liveDim.pxW} × {liveDim.pxH} px)</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -226,10 +507,29 @@ function Canvas() {
   const marqueeStart = useRef<{ x: number; y: number } | null>(null);
   const [isMarqueeDragging, setIsMarqueeDragging] = useState(false);
 
+  const viewportCols = viewport === 'mobile' ? 4 : viewport === 'tablet' ? 8 : 12;
   const scale = viewport === 'desktop' ? 1 : viewport === 'laptop' ? 0.88 : viewport === 'tablet' ? .78 : .52;
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  const layout = useMemo<Layout>(() => dashboard.widgets.filter((w) => !w.options?.hidden).map((widget) => { const position = positionFor(widget, viewport); return { i: widget.id, ...position, minW: position.minW ?? 2, maxW: position.maxW ?? 12, minH: position.minH ?? 2, maxH: position.maxH ?? 12, static: Boolean(widget.options?.locked) }; }), [dashboard.widgets, viewport]);
+  const layout = useMemo<Layout>(() => dashboard.widgets.filter((w) => !w.options?.hidden).map((widget) => {
+    const rawPos = positionFor(widget, viewport);
+    const minW = Math.max(widget.type === 'text' || widget.type === 'divider' ? 1 : 2, rawPos.minW ?? 2);
+    const minH = Math.max(widget.type === 'text' || widget.type === 'divider' ? 1 : 2, rawPos.minH ?? 2);
+    const w = Math.min(viewportCols, Math.max(minW, rawPos.w));
+    const x = Math.max(0, Math.min(viewportCols - w, rawPos.x));
+    return {
+      i: widget.id,
+      x,
+      y: rawPos.y,
+      w,
+      h: Math.max(minH, rawPos.h),
+      minW,
+      maxW: viewportCols,
+      minH,
+      maxH: rawPos.maxH ?? 12,
+      static: Boolean(widget.options?.locked),
+    };
+  }), [dashboard.widgets, viewport, viewportCols]);
 
   const commit = (items: Layout) => {
     items.forEach((item) => {
@@ -269,12 +569,6 @@ function Canvas() {
     clearSnapGuides();
   }, [preview, width, dashboard.widgets, viewport, updatePosition, clearSnapGuides, commit]);
 
-  const handleResizeStop = useCallback((_layout: Layout, _oldItem: LayoutItem | null, newItem: LayoutItem | null) => {
-    if (!newItem) { clearSnapGuides(); return; }
-    clearSnapGuides();
-    commit([{ i: newItem.i, x: newItem.x, y: newItem.y, w: newItem.w, h: newItem.h }]);
-  }, [clearSnapGuides, commit]);
-
   /* ---- Marquee helpers ---- */
   const getCanvasPoint = useCallback((e: React.PointerEvent | PointerEvent): { x: number; y: number } => {
     const el = canvasRef.current;
@@ -284,7 +578,7 @@ function Canvas() {
   }, [scale]);
 
   const widgetsIntersectMarquee = useCallback((m: MarqueeRect): string[] => {
-    const COL_W = (width - 24) / 12;
+    const COL_W = (width - 24) / viewportCols;
     const ROW_H = 82;
     const MARGIN = 12;
     const mLeft = m.x;
@@ -308,7 +602,7 @@ function Canvas() {
   const handleCanvasPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (preview) return;
     const target = e.target as Element;
-    if (target.closest('.pg-widget, .pg-filterbar, .pg-selection-badge')) return;
+    if (target.closest('.pg-widget, .canva-handle, .react-grid-item, .pg-filterbar, .pg-selection-badge')) return;
 
     const point = getCanvasPoint(e);
     marqueeStart.current = point;
@@ -363,20 +657,20 @@ function Canvas() {
 
   /* ---- Click handlers ---- */
   const handleWidgetPointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>, id: string) => {
-    if (preview || (event.target as Element).closest('.pg-drag, .pg-widget-toolbar, .react-resizable-handle')) return;
+    if (preview || (event.target as Element).closest('.pg-drag, .pg-widget-toolbar, .canva-handle')) return;
     const additive = event.shiftKey || event.ctrlKey || event.metaKey;
     select(id, additive ? { additive: true } : undefined);
   }, [preview, select]);
 
   const handleWidgetClick = useCallback((event: React.MouseEvent<HTMLDivElement>, id: string) => {
     if (preview) return;
-    if ((event.target as Element).closest('.pg-widget-toolbar')) return;
+    if ((event.target as Element).closest('.pg-widget-toolbar, .canva-handle')) return;
     const toggle = event.shiftKey || event.ctrlKey || event.metaKey;
     select(id, toggle ? { additive: true, toggle: true } : undefined);
   }, [preview, select]);
 
   const deselectIfEmpty = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (!preview && !(event.target as Element).closest('.pg-widget, .pg-filterbar, .pg-selection-badge')) {
+    if (!preview && !(event.target as Element).closest('.pg-widget, .canva-handle, .react-grid-item, .pg-filterbar, .pg-selection-badge')) {
       const additive = event.shiftKey || event.ctrlKey || event.metaKey;
       if (!additive) select(undefined);
     }
@@ -403,27 +697,29 @@ function Canvas() {
               width={width}
               layout={layout}
               autoSize
-              gridConfig={{ cols: 12, rowHeight: 82, margin: [12, 12], containerPadding: [12, 12] }}
-              dragConfig={{ enabled: !preview, handle: '.pg-drag', cancel: '.pg-widget-toolbar,button,input,select,textarea', threshold: 5 }}
-              resizeConfig={{ enabled: !preview, handles: ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] }}
+              gridConfig={{ cols: viewportCols, rowHeight: 82, margin: [12, 12], containerPadding: [12, 40] }}
+              dragConfig={{ enabled: !preview, handle: '.pg-drag', cancel: '.pg-widget-toolbar,button,input,select,textarea,.canva-handle', threshold: 5 }}
+              resizeConfig={{ enabled: false }}
               onDragStart={handleDragStart}
               onDrag={handleDrag}
               onDragStop={handleDragStop}
-              onResizeStop={handleResizeStop}
               className={preview ? 'pg-grid preview' : 'pg-grid'}
             >
               {dashboard.widgets.filter((w) => !w.options?.hidden).map((widget) => {
                 const isSelected = selectedSet.has(widget.id);
                 const isPrimary = isSelected && selectedIds[selectedIds.length - 1] === widget.id;
+                const isLeftEdge = (widget.position?.x ?? 0) <= 0;
                 const classes = [
                   'pg-widget',
                   isSelected && 'selected',
                   isPrimary && 'primary',
                   selectedIds.length > 1 && isSelected && 'multi-selected',
+                  isLeftEdge && 'is-left-edge',
                 ].filter(Boolean).join(' ');
                 return (
                   <div
                     key={widget.id}
+                    data-widget-id={widget.id}
                     className={classes}
                     style={widget.style}
                     onPointerDownCapture={(event) => handleWidgetPointerDown(event, widget.id)}
@@ -433,11 +729,20 @@ function Canvas() {
                       <span>{widget.title || widget.type}</span>
                     </div>
                     {!preview && <WidgetToolbar widget={widget} />}
-                    <ErrorBoundary fallback={<div className="pg-empty">Widget failed to render</div>}>
+                    <ErrorBoundary fallback={(err) => <div className="pg-empty"><span style={{color: '#dc2626', fontSize: '11px'}}>{err?.message || 'Widget failed to render'}</span></div>}>
                       <WidgetContent widget={widget} />
                     </ErrorBoundary>
                     {isSelected && selectedIds.length > 1 && (
                       <div className="pg-widget-selection-ring" />
+                    )}
+                    {!preview && isSelected && !widget.options?.locked && (
+                      <CanvaResizeHandles
+                        widget={widget}
+                        containerWidth={width}
+                        viewportCols={viewportCols}
+                        viewport={viewport}
+                        scale={scale}
+                      />
                     )}
                   </div>
                 );
@@ -460,9 +765,42 @@ function Canvas() {
 /* ------------------------------------------------------------------ */
 
 function Library() {
-  const add = useBuilderStore((state) => state.add); const [search, setSearch] = useState(''); const [open, setOpen] = useState<Record<string, boolean>>({ Charts: true, Data: true, Layout: true });
+  const add = useBuilderStore((state) => state.add);
+  const [search, setSearch] = useState('');
+  const [open, setOpen] = useState<Record<string, boolean>>({
+    Charts: true,
+    Financial: true,
+    Media: true,
+    Utility: true,
+    Data: true,
+    Layout: true,
+  });
+  const categories = ['Charts', 'Financial', 'Media', 'Utility', 'Data', 'Layout'];
   const widgets = listWidgets().filter((widget) => widget.name.toLowerCase().includes(search.toLowerCase()) || widget.type.includes(search.toLowerCase()));
-  return <aside className="pg-left"><div className="pg-library-header"><div className="pg-section-title">Widget library</div><input aria-label="Search widgets" placeholder="Search widgets…" value={search} onChange={(e) => setSearch(e.target.value)} /></div><div className="pg-library-list">{['Charts', 'Data', 'Layout'].map((group) => <section key={group}><button className="pg-category" onClick={() => setOpen((value) => ({ ...value, [group]: !value[group] }))}>{open[group] ? '⌄' : '›'} {group}</button>{open[group] && widgets.filter((widget) => category(widget.type) === group).map((widget) => <button className="pg-library-item" key={widget.type} onClick={() => add(widget.type)}><b>{icon[widget.type] ?? '◇'}</b><span><strong>{widget.name}</strong><small>Add {widget.name.toLowerCase()}</small></span><em>+</em></button>)}</section>)}</div></aside>;
+  return (
+    <aside className="pg-left">
+      <div className="pg-library-header">
+        <div className="pg-section-title">Widget library</div>
+        <input aria-label="Search widgets" placeholder="Search widgets…" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      <div className="pg-library-list">
+        {categories.map((group) => (
+          <section key={group}>
+            <button className="pg-category" onClick={() => setOpen((value) => ({ ...value, [group]: !value[group] }))}>
+              {open[group] ? '⌄' : '›'} {group}
+            </button>
+            {open[group] && widgets.filter((widget) => category(widget.type) === group).map((widget) => (
+              <button className="pg-library-item" key={widget.type} onClick={() => add(widget.type)}>
+                <b>{icon[widget.type] ?? '◇'}</b>
+                <span><strong>{widget.name}</strong><small>Add {widget.name.toLowerCase()}</small></span>
+                <em>+</em>
+              </button>
+            ))}
+          </section>
+        ))}
+      </div>
+    </aside>
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -475,9 +813,9 @@ type InspectorTab = 'general' | 'data' | 'style' | 'layout' | 'interaction' | 'a
 
 const TAB_DEFS: { id: InspectorTab; label: string; icon: string }[] = [
   { id: 'general', label: 'General', icon: '⊙' },
-  { id: 'data', label: 'Data', icon: '⊞' },
-  { id: 'style', label: 'Style', icon: '◐' },
   { id: 'layout', label: 'Layout', icon: '⊞' },
+  { id: 'data', label: 'Data', icon: '▤' },
+  { id: 'style', label: 'Style', icon: '◐' },
   { id: 'interaction', label: 'Interaction', icon: '↗' },
   { id: 'animation', label: 'Animation', icon: '≋' },
   { id: 'advanced', label: 'Advanced', icon: '⚙' },
@@ -863,28 +1201,99 @@ function DataEditor({ widget }: { widget: DashboardWidget }) {
 /*  FilterBuilder                                                      */
 /* ------------------------------------------------------------------ */
 
-function FilterBuilder() {
-  const { dashboard, addFilter, removeFilter } = useBuilderStore();
-  const [label, setLabel] = useState('Country');
-  const [type, setType] = useState<FilterConfig['type']>('select');
+function FilterEditor({ filter, index, count }: { filter: FilterConfig; index: number; count: number }) {
+  const updateFilter = useBuilderStore((s) => s.updateFilter);
+  const moveFilter = useBuilderStore((s) => s.moveFilter);
+  const removeFilter = useBuilderStore((s) => s.removeFilter);
+  const patch = (next: Partial<FilterConfig>) => updateFilter(filter.id, next);
+  const withOptions = filter.type === 'select' || filter.type === 'radio';
+  const options = filter.options ?? [];
   return (
-    <Section title="Dashboard Filters" defaultOpen={false}>
-      {dashboard.filters?.map((filter) => (
-        <div key={filter.id} className="pg-insp-filter-row">
-          <span>{filter.label}</span>
-          <button className="pg-insp-filter-remove" onClick={() => removeFilter(filter.id)}>×</button>
-        </div>
-      ))}
-      <div className="pg-insp-filter-add">
-        <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label" />
-        <select value={type} onChange={(e) => setType(e.target.value as FilterConfig['type'])}>
-          <option value="select">Select</option>
-          <option value="search">Search</option>
-          <option value="date">Date</option>
-        </select>
-        <button onClick={() => addFilter({ id: `${label.toLowerCase().replace(/\W+/g, '-')}-${Date.now()}`, label, type, options: type === 'select' ? [{ label: 'Option A', value: 'a' }, { label: 'Option B', value: 'b' }] : undefined })}>+</button>
+    <div className="pg-insp-filter-editor">
+      <div className="pg-insp-filter-head">
+        <span className="pg-insp-filter-id">{filter.id}</span>
+        <span className="pg-insp-filter-actions">
+          <button className="pg-insp-group-btn" disabled={index === 0} onClick={() => moveFilter(filter.id, -1)} title="Move up">↑</button>
+          <button className="pg-insp-group-btn" disabled={index === count - 1} onClick={() => moveFilter(filter.id, 1)} title="Move down">↓</button>
+          <button className="pg-insp-filter-remove" onClick={() => removeFilter(filter.id)} title="Remove filter">×</button>
+        </span>
       </div>
-    </Section>
+      <div className="pg-insp-field">
+        <div className="pg-insp-field-head"><label className="pg-insp-field-label">Label</label></div>
+        <div className="pg-insp-field-input"><input value={filter.label} onChange={(e) => patch({ label: e.target.value })} /></div>
+      </div>
+      <div className="pg-insp-field-row">
+        <div className="pg-insp-field">
+          <div className="pg-insp-field-head"><label className="pg-insp-field-label">Type</label></div>
+          <div className="pg-insp-field-input">
+            <select value={filter.type} onChange={(e) => {
+              const type = e.target.value as FilterConfig['type'];
+              patch(type === 'select' || type === 'radio' ? { type, options: options.length ? options : [{ label: 'Option A', value: 'a' }, { label: 'Option B', value: 'b' }] } : { type });
+            }}>
+              <option value="select">Select</option>
+              <option value="search">Search</option>
+              <option value="date">Date</option>
+              <option value="checkbox">Checkbox</option>
+              <option value="radio">Radio</option>
+            </select>
+          </div>
+        </div>
+        <div className="pg-insp-field">
+          <div className="pg-insp-field-head"><label className="pg-insp-field-label">Field</label></div>
+          <div className="pg-insp-field-input"><input value={filter.field ?? ''} placeholder="e.g. region" onChange={(e) => patch({ field: e.target.value })} /></div>
+        </div>
+      </div>
+      {withOptions && (
+        <div className="pg-insp-field">
+          <div className="pg-insp-field-head"><label className="pg-insp-field-label">Options</label></div>
+          <div>
+            {options.map((option, idx) => (
+              <div key={idx} className="pg-insp-filter-option">
+                <input value={option.label} placeholder="Label" onChange={(e) => { const next = [...options]; next[idx] = { ...next[idx], label: e.target.value }; patch({ options: next }); }} />
+                <input value={String(option.value)} placeholder="Value" onChange={(e) => { const next = [...options]; next[idx] = { ...next[idx], value: e.target.value }; patch({ options: next }); }} />
+                <button className="pg-insp-group-btn" title="Remove option" onClick={() => patch({ options: options.filter((_, i) => i !== idx) })}>×</button>
+              </div>
+            ))}
+            <button className="pg-insp-filter-add-option" onClick={() => patch({ options: [...options, { label: `Option ${options.length + 1}`, value: `option-${options.length + 1}` }] })}>+ Add option</button>
+          </div>
+        </div>
+      )}
+      <div className="pg-insp-field">
+        <div className="pg-insp-field-head"><label className="pg-insp-field-label">Default value</label></div>
+        <div className="pg-insp-field-input">
+          {filter.type === 'checkbox' ? (
+            <input type="checkbox" checked={Boolean(filter.defaultValue)} onChange={(e) => patch({ defaultValue: e.currentTarget.checked })} />
+          ) : (
+            <input value={String(filter.defaultValue ?? '')} onChange={(e) => patch({ defaultValue: e.target.value })} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FilterBuilder() {
+  const { dashboard, addFilter } = useBuilderStore();
+  const [type, setType] = useState<FilterConfig['type']>('select');
+  const filters = dashboard.filters ?? [];
+  return (
+    <div className="pg-insp-filter-builder">
+      <Section title="Dashboard Filters" defaultOpen={true}>
+        <div className="pg-insp-filter-list">
+          {filters.map((filter, index) => <FilterEditor key={filter.id} filter={filter} index={index} count={filters.length} />)}
+        </div>
+        <div className="pg-insp-filter-add">
+          <select value={type} onChange={(e) => setType(e.target.value as FilterConfig['type'])}>
+            <option value="select">Select</option>
+            <option value="search">Search</option>
+            <option value="date">Date</option>
+            <option value="checkbox">Checkbox</option>
+            <option value="radio">Radio</option>
+          </select>
+          <button onClick={() => addFilter({ id: `${type}-${Date.now()}`, label: type.charAt(0).toUpperCase() + type.slice(1), type, field: undefined, options: type === 'select' || type === 'radio' ? [{ label: 'Option A', value: 'a' }, { label: 'Option B', value: 'b' }] : undefined })} title="Add filter">+</button>
+        </div>
+      </Section>
+    </div>
   );
 }
 
@@ -934,6 +1343,27 @@ function TabData({ widget, search }: { widget: DashboardWidget; search: string }
         <Field label="Dataset" tooltip="Connect to a shared dataset" reset={() => update(widget.id, { binding: undefined })}>
           <SelectInput value={widget.binding?.datasetId ?? ''} onChange={(v) => update(widget.id, { binding: v ? { ...widget.binding, datasetId: v } : undefined })} options={[{ value: '', label: 'Widget-local data' }, ...ds.map((d) => ({ value: d.id, label: d.name }))]} />
         </Field>
+        {ds.length === 0 ? (
+          <div style={{ padding: '8px 10px', background: 'rgba(37,99,235,0.07)', border: '1px dashed rgba(37,99,235,0.3)', borderRadius: '8px', fontSize: '11px', margin: '8px 0 12px' }}>
+            <span style={{ display: 'block', marginBottom: '6px', color: '#475569' }}>No dashboard datasets yet. Connect a database, REST API, or file:</span>
+            <button
+              className="pg-primary-action"
+              style={{ width: '100%', padding: '5px', fontSize: '11px' }}
+              onClick={() => useBuilderStore.getState().openDataSourceManager()}
+            >
+              + Connect Data Source
+            </button>
+          </div>
+        ) : (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '4px 0 8px' }}>
+            <button
+              style={{ border: 'none', background: 'transparent', color: '#2563eb', fontSize: '11px', cursor: 'pointer', padding: 0 }}
+              onClick={() => useBuilderStore.getState().openDataSourceManager()}
+            >
+              + Manage Data Sources
+            </button>
+          </div>
+        )}
         {variables.length > 0 && (
           <Field label="Variable" tooltip="Bind a specific field from your datasets">
             <VariablePicker value={String(options.boundVariable ?? '')} onChange={(v) => update(widget.id, { options: { ...options, boundVariable: v } })} variables={variables} />
@@ -951,19 +1381,131 @@ function TabData({ widget, search }: { widget: DashboardWidget; search: string }
           <QueryBuilder widget={widget} />
         </Section>
       )}
-      <Section title={isKpi ? 'KPI Fields' : 'Chart Fields'} search={search}>
+      {isKpi && (
+        <Section title="Quick Presets" search={search}>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px', marginBottom: '8px' }}>
+            <button
+              type="button"
+              className="pg-insp-group-btn"
+              onClick={() => update(widget.id, {
+                title: 'Revenue',
+                options: { ...options, variant: 'standard', label: 'Monthly Revenue', value: '124500', prefix: '$', suffix: '', trend: '+12.4%', formatNumber: 'currency', color: '#2563eb', icon: '💰' }
+              })}
+            >
+              💰 Revenue
+            </button>
+            <button
+              type="button"
+              className="pg-insp-group-btn"
+              onClick={() => update(widget.id, {
+                title: 'Active Users',
+                options: { ...options, variant: 'sparkline', label: 'Daily Active Users', value: '18420', prefix: '', suffix: '', trend: '+8.2%', formatNumber: 'compact', color: '#7c3aed', icon: '👥' }
+              })}
+            >
+              📈 Trend Graph
+            </button>
+            <button
+              type="button"
+              className="pg-insp-group-btn"
+              onClick={() => update(widget.id, {
+                title: 'Quarterly Goal',
+                options: { ...options, variant: 'progress', label: 'Sales Target', value: '82000', prefix: '$', suffix: '', targetValue: 100000, formatNumber: 'currency', color: '#16a34a', icon: '🎯' }
+              })}
+            >
+              🎯 Goal Progress
+            </button>
+            <button
+              type="button"
+              className="pg-insp-group-btn"
+              onClick={() => update(widget.id, {
+                title: 'Conversion Rate',
+                options: { ...options, variant: 'badge', label: 'Conversion Rate', value: '3.42', prefix: '', suffix: '%', trend: '+0.8%', formatNumber: 'none', color: '#d97706', icon: '⚡' }
+              })}
+            >
+              ⚡ Conversion
+            </button>
+          </div>
+        </Section>
+      )}
+      <Section title={isKpi ? 'KPI Configuration' : 'Chart Fields'} search={search}>
         {isKpi ? (<>
+          <Field label="Card Layout Variant" tooltip="Select visual layout for this KPI card">
+            <SelectInput
+              value={String(options.variant ?? 'standard')}
+              onChange={(v) => update(widget.id, { options: { ...options, variant: v } })}
+              options={[
+                { value: 'standard', label: 'Standard (Metric + Trend)' },
+                { value: 'sparkline', label: 'Trend Graph (Sparkline)' },
+                { value: 'progress', label: 'Goal Progress Bar' },
+                { value: 'badge', label: 'Icon Badge' },
+              ]}
+            />
+          </Field>
           <Field label="Label" reset={() => update(widget.id, { options: { ...options, label: '' } })}>
             <ExpressionEditor value={String(options.label ?? '')} onChange={(v) => update(widget.id, { options: { ...options, label: v } })} variables={variables.map((v) => v.name)} />
           </Field>
-          <Field label="Value" reset={() => update(widget.id, { options: { ...options, value: '' } })}>
+          {variables.length > 0 && (
+            <Field label="Value Field (from Dataset)" tooltip="Pick column to dynamically supply KPI value">
+              <SelectInput
+                value={String(options.valueKey ?? '')}
+                onChange={(v) => update(widget.id, { options: { ...options, valueKey: v, value: '' } })}
+                options={[{ value: '', label: 'Manual value / Custom' }, ...variables.map((v) => ({ value: v.name.split('.').pop() ?? v.name, label: v.label }))]}
+              />
+            </Field>
+          )}
+          <Field label="Value" tooltip="Custom value or fallback expression" reset={() => update(widget.id, { options: { ...options, value: '' } })}>
             <ExpressionEditor value={String(options.value ?? '')} onChange={(v) => update(widget.id, { options: { ...options, value: v } })} variables={variables.map((v) => v.name)} />
           </Field>
-          <Field label="Prefix" reset={() => update(widget.id, { options: { ...options, prefix: '' } })}>
-            <TextInput value={String(options.prefix ?? '')} onChange={(v) => update(widget.id, { options: { ...options, prefix: v } })} placeholder="$" />
+          <div className="pg-insp-field-row">
+            <Field label="Prefix" reset={() => update(widget.id, { options: { ...options, prefix: '' } })}>
+              <TextInput value={String(options.prefix ?? '')} onChange={(v) => update(widget.id, { options: { ...options, prefix: v } })} placeholder="$" />
+            </Field>
+            <Field label="Suffix" reset={() => update(widget.id, { options: { ...options, suffix: '' } })}>
+              <TextInput value={String(options.suffix ?? '')} onChange={(v) => update(widget.id, { options: { ...options, suffix: v } })} placeholder="%" />
+            </Field>
+          </div>
+          <Field label="Number Formatting" tooltip="Format numeric values automatically">
+            <SelectInput
+              value={String(options.formatNumber ?? 'none')}
+              onChange={(v) => update(widget.id, { options: { ...options, formatNumber: v } })}
+              options={[
+                { value: 'none', label: 'Raw / Unformatted' },
+                { value: 'compact', label: 'Compact (e.g. 1.2K, 3.4M)' },
+                { value: 'integer', label: 'Integer with commas (1,234)' },
+                { value: 'currency', label: 'Decimal with commas (1,234.00)' },
+              ]}
+            />
           </Field>
-          <Field label="Suffix" reset={() => update(widget.id, { options: { ...options, suffix: '' } })}>
-            <TextInput value={String(options.suffix ?? '')} onChange={(v) => update(widget.id, { options: { ...options, suffix: v } })} placeholder="%" />
+          <Field label="Trend / Change" tooltip="e.g. +12.5% or -3.2%">
+            <TextInput value={String(options.trend ?? options.change ?? '')} onChange={(v) => update(widget.id, { options: { ...options, trend: v, change: v } })} placeholder="+12.4%" />
+          </Field>
+          <Field label="Invert Trend Colors" tooltip="Red for increase, Green for decrease (useful for errors, cost, bounce rate)">
+            <ToggleInput checked={Boolean(options.invertTrend)} onChange={(v) => update(widget.id, { options: { ...options, invertTrend: v } })} label="Invert (Lower is better)" />
+          </Field>
+          {options.variant === 'progress' && (
+            <Field label="Goal Target Value" tooltip="Target value to calculate progress bar">
+              <NumberInput value={Number(options.targetValue ?? 100)} onChange={(v) => update(widget.id, { options: { ...options, targetValue: v } })} min={1} />
+            </Field>
+          )}
+          {options.variant === 'sparkline' && variables.length > 0 && (
+            <Field label="Sparkline Data Key" tooltip="Column from dataset to plot sparkline line">
+              <SelectInput
+                value={String(options.sparklineKey ?? options.valueKey ?? '')}
+                onChange={(v) => update(widget.id, { options: { ...options, sparklineKey: v } })}
+                options={variables.map((v) => ({ value: v.name.split('.').pop() ?? v.name, label: v.label }))}
+              />
+            </Field>
+          )}
+          <div className="pg-insp-field-row">
+            <Field label="Icon" tooltip="Decorative emoji or icon character (e.g. 📈, 💰, 👥, ⚡, 🎯)">
+              <TextInput value={String(options.icon ?? '')} onChange={(v) => update(widget.id, { options: { ...options, icon: v } })} placeholder="💰" />
+            </Field>
+            <Field label="Accent Color" tooltip="Color for value and icon">
+              <ColorPicker value={String(options.color ?? '#2563eb')} onChange={(v) => update(widget.id, { options: { ...options, color: v } })} />
+            </Field>
+          </div>
+          <Field label="Subtext / Context" tooltip="Optional caption below metric">
+            <TextInput value={String(options.subtext ?? '')} onChange={(v) => update(widget.id, { options: { ...options, subtext: v } })} placeholder="vs previous 30 days" />
           </Field>
         </>) : (<>
           <Field label="X Axis key" tooltip="Field name for horizontal axis" reset={() => update(widget.id, { options: { ...options, xKey: 'name' } })}>
@@ -1030,54 +1572,187 @@ function TabStyle({ widget, search }: { widget: DashboardWidget; search: string 
 /* ------------------------------------------------------------------ */
 
 function TabLayout({ widget, search }: { widget: DashboardWidget; search: string }) {
-  const { dashboard, update, updatePosition, viewport } = useBuilderStore();
+  const { dashboard, update, viewport } = useBuilderStore();
   const pos = viewport === 'desktop' ? widget.position : widget.positions?.[viewport] ?? widget.position;
   const isCustom = viewport !== 'desktop' && widget.positions?.[viewport] !== undefined;
-  const setPosition = (patch: Partial<GridPosition>) => updatePosition(widget.id, { ...pos, ...patch }, viewport);
+
+  const viewportCols = viewport === 'mobile' ? 4 : viewport === 'tablet' ? 8 : 12;
+  const minCols = Math.max(widget.type === 'text' || widget.type === 'divider' ? 1 : 2, pos.minW ?? 2);
+  const maxCols = Math.min(viewportCols, pos.maxW ?? viewportCols);
+  const minRows = Math.max(widget.type === 'text' || widget.type === 'divider' ? 1 : 2, pos.minH ?? 2);
+  const maxRows = pos.maxH ?? 12;
+
+  const currentW = Math.max(minCols, pos.w);
+  const currentH = Math.max(minRows, pos.h);
+
+  // Pixel estimations for summary
+  const COL_W = Math.round((1000 - 24) / viewportCols);
+  const approxPxW = Math.round(currentW * COL_W + (currentW - 1) * 12);
+  const approxPxH = Math.round(currentH * 82 + (currentH - 1) * 12);
+
+  const setPositionSafe = (patch: Partial<GridPosition>) => {
+    let newW = patch.w !== undefined ? Math.max(minCols, Math.min(maxCols, patch.w)) : currentW;
+    let newH = patch.h !== undefined ? Math.max(minRows, Math.min(maxRows, patch.h)) : currentH;
+    let newX = patch.x !== undefined ? Math.max(0, patch.x) : pos.x;
+    let newY = patch.y !== undefined ? Math.max(0, patch.y) : pos.y;
+
+    // Boundary check: X + W must never exceed viewportCols
+    if (newX + newW > viewportCols) {
+      newX = Math.max(0, viewportCols - newW);
+    }
+
+    const newPos: GridPosition = {
+      ...pos,
+      x: newX,
+      y: newY,
+      w: newW,
+      h: newH,
+      minW: minCols,
+      minH: minRows,
+    };
+
+    const allWidgets = useBuilderStore.getState().dashboard.widgets;
+    const resolved = resolveCollisions(widget.id, newPos, allWidgets, viewportCols, viewport);
+    useBuilderStore.getState().patchWidgets(resolved);
+  };
+
   const setDesktop = (patch: Partial<GridPosition>) => update(widget.id, { position: { ...widget.position, ...patch } });
   const resetResponsive = () => {
     const positions = { ...widget.positions };
     delete positions[viewport];
     update(widget.id, { positions });
   };
+
+  const widthPresets = [
+    { label: '1/4', cols: Math.max(minCols, Math.min(maxCols, Math.round(viewportCols / 4))) },
+    { label: '1/3', cols: Math.max(minCols, Math.min(maxCols, Math.round(viewportCols / 3))) },
+    { label: '1/2', cols: Math.max(minCols, Math.min(maxCols, Math.round(viewportCols / 2))) },
+    { label: '2/3', cols: Math.max(minCols, Math.min(maxCols, Math.round((viewportCols * 2) / 3))) },
+    { label: 'Full', cols: maxCols },
+  ];
+
+  const heightPresets = [
+    { label: 'Compact', rows: Math.max(minRows, 2), desc: '2 rows' },
+    { label: 'Standard', rows: Math.max(minRows, 3), desc: '3 rows' },
+    { label: 'Tall', rows: Math.max(minRows, 4), desc: '4 rows' },
+    { label: 'Large', rows: Math.max(minRows, 5), desc: '5 rows' },
+  ];
+
   return (
     <>
-      <Section title="Position" search={search}>
+      <Section title="Dimensions & Position" search={search}>
+        <div className="pg-layout-summary-badge">
+          <div className="pg-layout-summary-main">
+            <strong>{pos.w} × {pos.h}</strong>
+            <span>grid units (~{approxPxW} × {approxPxH} px)</span>
+          </div>
+          <div className="pg-layout-summary-sub">
+            Position: ({pos.x}, {pos.y}) • Viewport: <strong>{viewport}</strong> ({viewportCols} cols)
+          </div>
+        </div>
+
         <div className="pg-insp-field-row">
-          <Field label="X" tooltip="Column position (0–11)">
-            <NumberInput value={pos.x} onChange={(v) => setPosition({ x: Math.max(0, Math.min(11, v)) })} min={0} max={11} />
+          <Field label={`W (${minCols}–${maxCols})`} tooltip={`Width in columns (max ${maxCols} for ${viewport})`}>
+            <NumberInput value={pos.w} onChange={(v) => setPositionSafe({ w: v })} min={minCols} max={maxCols} />
           </Field>
-          <Field label="Y" tooltip="Row position">
-            <NumberInput value={pos.y} onChange={(v) => setPosition({ y: Math.max(0, v) })} min={0} />
+          <Field label={`H (${minRows}–${maxRows})`} tooltip="Height in grid rows (82px per row)">
+            <NumberInput value={pos.h} onChange={(v) => setPositionSafe({ h: v })} min={minRows} max={maxRows} />
           </Field>
         </div>
-        <div className="pg-insp-field-row">
-          <Field label="W" tooltip="Width in columns (1–12)">
-            <NumberInput value={pos.w} onChange={(v) => setPosition({ w: Math.max(1, Math.min(12, v)) })} min={1} max={12} />
+
+        <div style={{ marginTop: '8px' }}>
+          <label className="pg-insp-field-label">Width Presets</label>
+          <div className="pg-layout-btn-group">
+            {widthPresets.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className={`pg-layout-btn ${pos.w === p.cols ? 'active' : ''}`}
+                onClick={() => setPositionSafe({ w: p.cols })}
+                title={`${p.label} width (${p.cols} columns)`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="pg-insp-field-label">Height Presets</label>
+          <div className="pg-layout-btn-group">
+            {heightPresets.map((p) => (
+              <button
+                key={p.label}
+                type="button"
+                className={`pg-layout-btn ${pos.h === p.rows ? 'active' : ''}`}
+                onClick={() => setPositionSafe({ h: p.rows })}
+                title={`${p.label} height (${p.desc})`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="pg-insp-field-row" style={{ marginTop: '6px' }}>
+          <Field label={`X (0–${Math.max(0, viewportCols - pos.w)})`} tooltip="Column position from left">
+            <NumberInput value={pos.x} onChange={(v) => setPositionSafe({ x: v })} min={0} max={Math.max(0, viewportCols - pos.w)} />
           </Field>
-          <Field label="H" tooltip="Height in rows">
-            <NumberInput value={pos.h} onChange={(v) => setPosition({ h: Math.max(1, v) })} min={1} />
+          <Field label="Y (Row)" tooltip="Row position from top">
+            <NumberInput value={pos.y} onChange={(v) => setPositionSafe({ y: v })} min={0} />
           </Field>
+        </div>
+
+        <div style={{ marginTop: '8px' }}>
+          <label className="pg-insp-field-label">Horizontal Alignment</label>
+          <div className="pg-layout-btn-group">
+            <button
+              type="button"
+              className={`pg-layout-btn ${pos.x === 0 ? 'active' : ''}`}
+              onClick={() => setPositionSafe({ x: 0 })}
+              title="Align Left"
+            >
+              Left
+            </button>
+            <button
+              type="button"
+              className={`pg-layout-btn ${pos.x === Math.max(0, Math.floor((viewportCols - pos.w) / 2)) ? 'active' : ''}`}
+              onClick={() => setPositionSafe({ x: Math.max(0, Math.floor((viewportCols - pos.w) / 2)) })}
+              title="Center Horizontally"
+            >
+              Center
+            </button>
+            <button
+              type="button"
+              className={`pg-layout-btn ${pos.x === Math.max(0, viewportCols - pos.w) ? 'active' : ''}`}
+              onClick={() => setPositionSafe({ x: Math.max(0, viewportCols - pos.w) })}
+              title="Align Right"
+            >
+              Right
+            </button>
+          </div>
         </div>
       </Section>
+
       <Section title="Constraints" defaultOpen={false} search={search}>
         <div className="pg-insp-field-row">
           <Field label="Min W" reset={() => setDesktop({ minW: undefined })}>
-            <NumberInput value={pos.minW ?? 1} onChange={(v) => setDesktop({ minW: v })} min={1} max={12} />
+            <NumberInput value={pos.minW ?? minCols} onChange={(v) => setDesktop({ minW: v })} min={1} max={viewportCols} />
           </Field>
           <Field label="Min H" reset={() => setDesktop({ minH: undefined })}>
-            <NumberInput value={pos.minH ?? 1} onChange={(v) => setDesktop({ minH: v })} min={1} />
+            <NumberInput value={pos.minH ?? minRows} onChange={(v) => setDesktop({ minH: v })} min={1} />
           </Field>
         </div>
         <div className="pg-insp-field-row">
           <Field label="Max W" reset={() => setDesktop({ maxW: undefined })}>
-            <NumberInput value={pos.maxW ?? 12} onChange={(v) => setDesktop({ maxW: v })} min={1} max={12} />
+            <NumberInput value={pos.maxW ?? viewportCols} onChange={(v) => setDesktop({ maxW: v })} min={1} max={viewportCols} />
           </Field>
           <Field label="Max H" reset={() => setDesktop({ maxH: undefined })}>
             <NumberInput value={pos.maxH ?? 12} onChange={(v) => setDesktop({ maxH: v })} min={1} />
           </Field>
         </div>
       </Section>
+
       <Section title="Responsive" search={search}>
         <div className="pg-insp-viewport-row">
           <span className="pg-insp-viewport-label">Viewport: <strong>{viewport}</strong></span>
@@ -1466,20 +2141,94 @@ function Inspector() {
   const update = useBuilderStore((s) => s.update);
   const widgets = dashboard.widgets.filter((item) => selectedIds.includes(item.id));
   const widget = widgets.length === 1 ? widgets[0] : undefined;
-  const [activeTab, setActiveTab] = useState<InspectorTab>('general');
+  const [activeTab, setActiveTab] = useState<InspectorTab>('layout');
   const [search, setSearch] = useState('');
+  const tabsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onWheel = (e: WheelEvent) => {
+      const el = document.querySelector<HTMLElement>('.pg-insp-tabs');
+      if (!el) return;
+      const t = e.target instanceof Element ? e.target : null;
+      if (!t || !el.contains(t)) return;
+      if (el.scrollWidth <= el.clientWidth) return;
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      const dir = Math.sign(e.deltaY);
+      const atEdge = (dir < 0 && el.scrollLeft <= 0) || (dir > 0 && el.scrollLeft >= el.scrollWidth - el.clientWidth);
+      if (atEdge) return;
+      e.preventDefault();
+      const factor = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? el.clientWidth : 1;
+      el.style.scrollBehavior = 'auto';
+      el.scrollLeft += e.deltaY * factor;
+      el.style.scrollBehavior = '';
+    };
+    window.addEventListener('wheel', onWheel, { passive: false });
+    return () => window.removeEventListener('wheel', onWheel);
+  }, []);
+
+  useEffect(() => {
+    const el = tabsRef.current;
+    if (!el) return;
+    const active = el.querySelector<HTMLElement>('.pg-insp-tab.active');
+    active?.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+  }, [activeTab]);
 
   if (widgets.length === 0) {
+    const setDashboard = useBuilderStore.getState().setDashboard;
+    const dark = useBuilderStore.getState().dark;
+    const datasets = dashboard.datasets ?? [];
     return (
       <aside className="pg-right pg-inspector">
         <div className="pg-insp-header">
-          <div className="pg-section-title">Properties</div>
+          <div className="pg-section-title">Dashboard Settings</div>
         </div>
-        <div className="pg-insp-empty">
-          <span className="pg-insp-empty-icon">⊙</span>
-          <p>Select a widget to edit its properties.</p>
+        <div className="pg-insp-content" style={{ paddingBottom: '20px' }}>
+          <Section title="Overview" defaultOpen={true}>
+            <Field label="Title">
+              <TextInput value={dashboard.title} onChange={(v) => setDashboard({ ...dashboard, title: v })} placeholder="Dashboard title" />
+            </Field>
+            <Field label="Description">
+              <TextInput value={dashboard.description ?? ''} onChange={(v) => setDashboard({ ...dashboard, description: v })} placeholder="Dashboard description" />
+            </Field>
+            <Field label="Theme">
+              <SelectInput
+                value={dark ? 'dark' : 'light'}
+                onChange={(v) => useBuilderStore.setState({ dark: v === 'dark' })}
+                options={[{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]}
+              />
+            </Field>
+          </Section>
+          <Section title={`Datasets (${datasets.length})`} defaultOpen={true}>
+            {datasets.length === 0 && (
+              <p style={{ fontSize: '11px', color: '#64748b', margin: '4px 0 8px' }}>
+                No datasets yet. Connect a database, REST API, or file:
+              </p>
+            )}
+            {datasets.map((d) => (
+              <div key={d.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '6px 8px', background: 'rgba(0,0,0,0.03)', borderRadius: '6px', marginBottom: '6px', fontSize: '11px' }}>
+                <div>
+                  <strong>{d.name}</strong>
+                  <div style={{ color: '#64748b' }}>{d.fields?.length ?? 0} fields · {d.datasource?.kind}</div>
+                </div>
+                <button
+                  className="pg-insp-group-btn"
+                  title="Remove dataset"
+                  onClick={() => useBuilderStore.getState().removeDataset(d.id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button
+              className="pg-primary-action"
+              style={{ width: '100%', marginTop: '6px', padding: '5px', fontSize: '11px' }}
+              onClick={() => useBuilderStore.getState().openDataSourceManager()}
+            >
+              + Add Dataset / Connect Data
+            </button>
+          </Section>
+          <FilterBuilder />
         </div>
-        <FilterBuilder />
       </aside>
     );
   }
@@ -1491,22 +2240,24 @@ function Inspector() {
         <div className="pg-insp-header">
           <div className="pg-section-title">Properties</div>
         </div>
-        <div className="pg-insp-multi">
-          <div className="pg-insp-multi-badge">{widgets.length}</div>
-          <div className="pg-insp-multi-info">
-            <strong>{widgets.length} widgets selected</strong>
-            <small>{types.join(', ')}</small>
+        <FilterBuilder />
+        <div className="pg-insp-content">
+          <div className="pg-insp-multi">
+            <div className="pg-insp-multi-badge">{widgets.length}</div>
+            <div className="pg-insp-multi-info">
+              <strong>{widgets.length} widgets selected</strong>
+              <small>{types.join(', ')}</small>
+            </div>
+          </div>
+          <div className="pg-insp-multi-actions">
+            <button onClick={() => {
+              const locked = widgets.some((w) => w.options?.locked);
+              widgets.forEach((w) => update(w.id, { options: { ...w.options, locked: !locked } }));
+            }}>Toggle lock</button>
+            <button className="pg-insp-multi-dup" onClick={() => useBuilderStore.getState().duplicateSelected()}>Duplicate</button>
+            <button className="pg-insp-multi-del" onClick={() => useBuilderStore.getState().removeSelected()}>Delete</button>
           </div>
         </div>
-        <div className="pg-insp-multi-actions">
-          <button onClick={() => {
-            const locked = widgets.some((w) => w.options?.locked);
-            widgets.forEach((w) => update(w.id, { options: { ...w.options, locked: !locked } }));
-          }}>Toggle lock</button>
-          <button className="pg-insp-multi-dup" onClick={() => useBuilderStore.getState().duplicateSelected()}>Duplicate</button>
-          <button className="pg-insp-multi-del" onClick={() => useBuilderStore.getState().removeSelected()}>Delete</button>
-        </div>
-        <FilterBuilder />
       </aside>
     );
   }
@@ -1533,7 +2284,7 @@ function Inspector() {
         </div>
       </div>
       <InspectorSearch value={search} onChange={setSearch} />
-      <div className="pg-insp-tabs">
+      <div className="pg-insp-tabs" ref={tabsRef}>
         {TAB_DEFS.map((tab) => (
           <button key={tab.id} className={`pg-insp-tab ${activeTab === tab.id ? 'active' : ''}`} onClick={() => setActiveTab(tab.id)} title={tab.label}>
             <span className="pg-insp-tab-icon">{tab.icon}</span>
@@ -1544,7 +2295,6 @@ function Inspector() {
       <div className="pg-insp-content">
         {tabContent[activeTab]}
       </div>
-      <FilterBuilder />
     </aside>
   );
 }
@@ -1566,6 +2316,8 @@ function Toolbar({ toolsItems, toolsBadges }: { toolsItems?: ToolbarItem[]; tool
   const redo = useBuilderStore((s) => s.redo);
   const togglePreview = useBuilderStore((s) => s.togglePreview);
   const setDashboard = useBuilderStore((s) => s.setDashboard);
+  const saveCurrentDashboard = useBuilderStore((s) => s.saveCurrentDashboard);
+  const [savedToast, setSavedToast] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const exportJson = () => {
     const blob = new Blob([JSON.stringify(dashboard, null, 2)], { type: 'application/json' });
@@ -1578,10 +2330,41 @@ function Toolbar({ toolsItems, toolsBadges }: { toolsItems?: ToolbarItem[]; tool
   return (
     <header className="pg-toolbar">
       <strong>Dashboard <i>Studio</i></strong>
+      <div className="pg-title-editor" style={{ display: 'flex', alignItems: 'center', gap: '6px', marginRight: '6px' }}>
+        <input
+          style={{
+            font: 'inherit',
+            fontWeight: 700,
+            fontSize: '13px',
+            border: '1px solid transparent',
+            borderRadius: '6px',
+            padding: '4px 8px',
+            width: '180px',
+            background: 'transparent',
+            color: 'inherit',
+            outline: 'none',
+          }}
+          className="pg-title-input"
+          value={dashboard.title}
+          placeholder="Dashboard title…"
+          title="Click to edit dashboard title"
+          onChange={(e) => setDashboard({ ...dashboard, title: e.target.value })}
+        />
+      </div>
       <button onClick={reset}>New</button>
       <button onClick={() => file.current?.click()}>Open</button>
       <input ref={file} hidden type="file" accept="application/json" onChange={(e) => e.target.files?.[0]?.text().then((text) => setDashboard(JSON.parse(text) as DashboardConfig, false))} />
-      <button onClick={() => localStorage.setItem('dashboard-generator:autosave', JSON.stringify(dashboard))}>Save</button>
+      <button
+        style={{ color: savedToast ? '#16a34a' : 'inherit', fontWeight: savedToast ? 700 : 'inherit' }}
+        onClick={() => {
+          saveCurrentDashboard();
+          setSavedToast(true);
+          setTimeout(() => setSavedToast(false), 2000);
+        }}
+        title="Save version (Ctrl+S)"
+      >
+        {savedToast ? '✓ Saved' : 'Save'}
+      </button>
       <button disabled={!historyLen} onClick={undo} aria-label="Undo">↶</button>
       <button disabled={!futureLen} onClick={redo} aria-label="Redo">↷</button>
       <button className={preview ? 'active' : ''} onClick={togglePreview}>{preview ? 'Edit' : 'Preview'}</button>
@@ -1665,6 +2448,13 @@ export function DashboardBuilder({
       if (ctrl && e.key.toLowerCase() === 'a') {
         e.preventDefault();
         state.selectAll();
+        return;
+      }
+
+      // Save – Ctrl+S
+      if (ctrl && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        state.saveCurrentDashboard();
         return;
       }
 
